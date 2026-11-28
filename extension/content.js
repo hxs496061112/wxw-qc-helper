@@ -214,7 +214,7 @@ function fitWorkspace(){
 function mount(root){
  if(bound===root&&host?.isConnected)return;
  if(bound){bound.classList.remove('wxw-qc-layout');for(const name of ['--wxw-qc-native-height','--wxw-qc-info-height','--wxw-qc-native-count'])bound.style.removeProperty(name);}
- host?.remove();root.querySelector(':scope>#'+ID)?.remove();bound=root;host=document.createElement('section');host.id=ID;host.dataset.version='0.8.2';host.setAttribute('aria-label','质检放大');
+ host?.remove();root.querySelector(':scope>#'+ID)?.remove();bound=root;host=document.createElement('section');host.id=ID;host.dataset.version='0.8.3';host.setAttribute('aria-label','质检放大');
  shadow=host.attachShadow({mode:'open'});const css=el('style');css.textContent=style+'.order-total{margin:12px 12px 0;padding:12px;display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap}.order-total small{font-size:24px;font-weight:800;line-height:1.2}.order-total b{font-size:36px;font-weight:800;line-height:1.2}';shadow.append(css);
  css.textContent+=fitStyle;
  root.classList.add('wxw-qc-layout');root.append(host);lastKey='';renderedKey='';fitKey='';

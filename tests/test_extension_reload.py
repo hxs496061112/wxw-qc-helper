@@ -33,23 +33,13 @@ def main():
                 url=f'chrome-extension://{extension_id}/popup.html'
                 page.goto(url)
                 print('Loaded installed popup.',flush=True)
-                assert '0.8.2' in page.locator('#version').inner_text()
-                manifest['version']='0.8.3'
-                (ext/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False),encoding='utf-8')
+                assert manifest['version'] in page.locator('#version').inner_text()
+                page.locator('#status').filter(has_text='未能连接').wait_for()
+                page.evaluate("window.samePage = true")
                 page.locator('#apply').click()
-                print('Clicked runtime reload.',flush=True)
-                # Reload unloads the popup. Opening it again must use the changed files.
-                check=context.new_page()
-                check.set_default_navigation_timeout(3000)
-                check.set_default_timeout(3000)
-                for _ in range(20):
-                    try:
-                        check.goto(url)
-                        if '0.8.3' in check.locator('#version').inner_text(timeout=1000):break
-                    except Exception as error:print(type(error).__name__,str(error)[:160],flush=True)
-                    check.wait_for_timeout(250)
-                assert '0.8.3' in check.locator('#version').inner_text()
-                print('PASS: isolated Chromium popup reload reads the new on-disk extension version.')
+                page.locator("#apply:enabled").wait_for()
+                assert page.evaluate("window.samePage") and '未能连接' in page.locator('#status').inner_text()
+                print('PASS: manual check keeps the popup open and reports native host connection failure.')
             finally:context.close()
 
 if __name__=='__main__':main()

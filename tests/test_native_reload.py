@@ -19,7 +19,7 @@ def main():
         background=ext/'background.js'
         background.write_text(background.read_text(encoding='utf-8').replace('com.wxw.qc.updater',NAME),encoding='utf-8')
         for name in ('NativeHost.cmd','NativeHost.ps1'):shutil.copy2(ROOT/'manager'/name,work/name)
-        (work/'Launch.ps1').write_text("$p=Join-Path $PSScriptRoot 'extension/manifest.json';$m=[IO.File]::ReadAllText($p)|ConvertFrom-Json;$m.version='0.8.2';[IO.File]::WriteAllText($p,($m|ConvertTo-Json -Depth 8));[IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls.txt'),'x');exit 0",encoding='utf-8-sig')
+        (work/'Launch.ps1').write_text("$p=Join-Path $PSScriptRoot 'extension/manifest.json';$m=[IO.File]::ReadAllText($p)|ConvertFrom-Json;$m.version='99.0.0';[IO.File]::WriteAllText($p,($m|ConvertTo-Json -Depth 8));[IO.File]::AppendAllText((Join-Path $PSScriptRoot 'calls.txt'),'x');exit 0",encoding='utf-8-sig')
         host=work/'host.json'
         host.write_text(json.dumps({'name':NAME,'description':'Isolated update test','path':str(work/'NativeHost.cmd'),'type':'stdio','allowed_origins':[f'chrome-extension://{ID}/']}),encoding='utf-8')
         try:
@@ -42,10 +42,10 @@ def main():
                         try:
                             if popup.is_closed():popup=context.new_page()
                             popup.goto(f'chrome-extension://{ID}/popup.html',timeout=3000)
-                            if '0.8.2' in popup.locator('#version').inner_text(timeout=1000) and '已更新至' in popup.locator('#status').inner_text(timeout=1000):break
+                            if '99.0.0' in popup.locator('#version').inner_text(timeout=1000) and '已更新至' in popup.locator('#status').inner_text(timeout=1000):break
                         except Exception as error:print(type(error).__name__,flush=True)
                         page.wait_for_timeout(300)
-                    assert '0.8.2' in popup.locator('#version').inner_text()
+                    assert '99.0.0' in popup.locator('#version').inner_text()
                     assert '已更新至' in popup.locator('#status').inner_text(),popup.locator('#status').inner_text()
                     assert (work/'calls.txt').read_text()=='x','Reload loop detected'
                     # Use the browser's actual extension-management reload button.
@@ -53,13 +53,23 @@ def main():
                     deadline=time.monotonic()+15
                     while time.monotonic()<deadline and (work/'calls.txt').read_text()!='xx':page.wait_for_timeout(250)
                     assert (work/'calls.txt').read_text()=='xx','Browser Reload did not invoke updater'
+                    if popup.is_closed():popup=context.new_page()
+                    popup.goto(f'chrome-extension://{ID}/popup.html')
+                    popup.locator('#status').filter(has_text='本次检查已是最新版').wait_for()
+                    popup.evaluate("window.samePage = true")
+                    popup.locator('#apply').click()
+                    # A second update request while the native host is running shares that check.
+                    popup.evaluate("chrome.runtime.sendMessage({action:'check-update'})")
+                    popup.locator("#apply:enabled").wait_for()
+                    assert popup.evaluate("window.samePage")
+                    assert (work/'calls.txt').read_text()=='xxx'
                     (work/'Launch.ps1').write_text('exit 1',encoding='utf-8-sig')
                     page.wait_for_timeout(500)
                     page.locator('extensions-item').locator('#dev-reload-button').click()
                     if popup.is_closed():popup=context.new_page()
                     popup.goto(f'chrome-extension://{ID}/popup.html')
                     popup.locator('#status').filter(has_text='更新未完成').wait_for(timeout=15000)
-                    assert '0.8.2' in popup.locator('#version').inner_text()
+                    assert '99.0.0' in popup.locator('#version').inner_text()
                     (work/'skip-online-once.json').write_text('{}')
                     page.locator('extensions-item').locator('#dev-reload-button').click()
                     if popup.is_closed():popup=context.new_page()

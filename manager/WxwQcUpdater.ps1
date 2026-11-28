@@ -64,6 +64,7 @@ function Download-Bytes([string]$Url,[int]$MaxBytes) {
     $request.UserAgent='WxwQcHelper-Updater/1.0'
     $request.Timeout=30000;$request.ReadWriteTimeout=30000
     $request.AllowAutoRedirect=$true;$request.MaximumAutomaticRedirections=5
+    $request.CachePolicy=New-Object Net.Cache.RequestCachePolicy([Net.Cache.RequestCacheLevel]::BypassCache)
     $request.Headers['Cache-Control']='no-cache'
     $response=$null;$stream=$null;$memory=$null
     try {
@@ -256,8 +257,12 @@ try {
         $sig=[IO.File]::ReadAllBytes((Join-Path $saved 'current.sig'))
     } else {
         Write-Host '正在检查线上版本，请稍候……'
-        $json=Download-Bytes ($script:Feed+'latest.json') 262144
-        $sig=Download-Bytes ($script:Feed+'latest.sig') 8192
+        $checkId=[guid]::NewGuid().ToString('N')
+        $json=Download-Bytes ($script:Feed+'latest.json?check='+$checkId) 262144
+        # Use the matching immutable signature even if latest changes during the check.
+        $candidate=([Text.Encoding]::UTF8.GetString($json)|ConvertFrom-Json).version
+        if($candidate -isnot [string] -or $candidate -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?\z'){throw '版本清单格式不正确。'}
+        $sig=Download-Bytes ($script:ReleaseBase+'v'+$candidate+'/latest.sig') 8192
     }
     $info=Verify-Release $json $sig
     $currentVersion=[version]'0.0.0'
