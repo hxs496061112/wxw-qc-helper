@@ -70,6 +70,25 @@ function readRemarks(root,order,codes){
  if(banners.some(t=>![notes.remark,notes.picking].some(v=>normalized(v).includes(t))))return unknown;
  return notes;
 }
+// Element UI may replace its img with an error icon before the helper reads it.
+function skuPhotoUrl(slot){
+ if(!slot)return null;
+ const widget=slot.querySelector('.el-image');
+ let componentUrl='';
+ if(widget){
+  widget.dispatchEvent(new Event('wxw-qc-read-photo',{bubbles:true}));
+  componentUrl=widget.getAttribute('data-wxw-qc-photo')||'';
+  if(componentUrl)widget.removeAttribute('data-wxw-qc-photo');
+ }
+ const img=slot.querySelector('img');
+ const raw=componentUrl||img?.getAttribute('data-src')||img?.currentSrc||img?.getAttribute('src');
+ if(!raw?.trim())return null;
+ try{
+  const url=new URL(raw,document.baseURI);
+  if(url.protocol!=='https:')return null;
+  return url.href;
+ }catch{return null;}
+}
 function read(){
  const roots=Array.from(document.querySelectorAll('.center-body>.body-right')).filter(visible);
  if(roots.length!==1)return null;
@@ -85,14 +104,12 @@ function read(){
  for(const {center,sign} of signs){
   const n=clean(sign).match(/^[x×]\s*(\d+)$/i);if(!n||+n[1]<1)return null;
   let card=sign.parentElement;
-  while(card&&card!==center&&!card.querySelector('.select-image img'))card=card.parentElement;
-  if(!card||card===center||card.querySelectorAll('.select-image img').length!==1||card.querySelectorAll('.sign,.sign-list').length!==1)return null;
-  const picture=card.querySelector('.select-image img'),names=card.querySelectorAll('.wrap');
+  while(card&&card!==center&&!card.querySelector('.select-image'))card=card.parentElement;
+  if(!card||card===center||card.querySelectorAll('.select-image').length!==1||card.querySelectorAll('.sign,.sign-list').length!==1)return null;
+  const slot=card.querySelector('.select-image'),names=card.querySelectorAll('.wrap');
   const name=clean(names[0]);if(!name)return null;
   const spec=clean(sign.parentElement.querySelector(':scope>div')).replace(clean(names[names.length-1]),'').trim();
-  const raw=picture.currentSrc||picture.src;
-  let url;try{url=new URL(raw,location.href);if(url.protocol!=='https:')return null;}catch{return null;}
-  items.push({name,spec,qty:+n[1],pic:url.href,size:sizeOf(name,spec)});
+  items.push({name,spec,qty:+n[1],pic:skuPhotoUrl(slot),size:sizeOf(name,spec)});
  }
  if(items.reduce((n,i)=>n+i.qty,0)!==+total[1])return null;
  const status=Array.from(title.children).map(clean).filter(t=>/已作废|已发货|待发货|配货|异常|取消/.test(t)).join(' / ');
@@ -197,12 +214,12 @@ function fitWorkspace(){
 function mount(root){
  if(bound===root&&host?.isConnected)return;
  if(bound){bound.classList.remove('wxw-qc-layout');for(const name of ['--wxw-qc-native-height','--wxw-qc-info-height','--wxw-qc-native-count'])bound.style.removeProperty(name);}
- host?.remove();root.querySelector(':scope>#'+ID)?.remove();bound=root;host=document.createElement('section');host.id=ID;host.dataset.version='0.8.1';host.setAttribute('aria-label','质检放大');
+ host?.remove();root.querySelector(':scope>#'+ID)?.remove();bound=root;host=document.createElement('section');host.id=ID;host.dataset.version='0.8.2';host.setAttribute('aria-label','质检放大');
  shadow=host.attachShadow({mode:'open'});const css=el('style');css.textContent=style+'.order-total{margin:12px 12px 0;padding:12px;display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap}.order-total small{font-size:24px;font-weight:800;line-height:1.2}.order-total b{font-size:36px;font-weight:800;line-height:1.2}';shadow.append(css);
  css.textContent+=fitStyle;
  root.classList.add('wxw-qc-layout');root.append(host);lastKey='';renderedKey='';fitKey='';
 }
-const productKey=data=>JSON.stringify({order:data.order,total:data.total,items:data.items});
+const productKey=data=>JSON.stringify({order:data.order,total:data.total,items:data.items.map(({name,spec,qty,size})=>({name,spec,qty,size}))});
 function drawRemarks(details,data){
  const remarks=el('aside','remarks');remarks.dataset.state=data.remarks.ready?'ready':'pending';
  for(const [field,label] of [['remark','备注'],['picking','拣货备注']]){
@@ -217,15 +234,50 @@ function drawRemarks(details,data){
  const previous=details.querySelector(':scope>.remarks');
  if(previous)previous.replaceWith(remarks);else details.append(remarks);
 }
+function syncPhoto(slot,item){
+ const url=item.pic||'';
+ if(slot.dataset.url===url)return;
+ slot.dataset.url=url;
+ const placeholder=el('div','photo failed-image','SKU 图片暂未就绪，请核对原单');
+ slot.replaceChildren(placeholder);
+ if(!url)return;
+ const img=el('img','photo');
+ img.alt=item.name;
+ img.referrerPolicy='no-referrer';
+ const delays=[600,1800,4000];
+ let attempt=0;
+ const current=()=>slot.isConnected&&slot.dataset.url===url&&slot.firstChild===placeholder;
+ img.onload=()=>{if(current())placeholder.replaceWith(img);};
+ img.onerror=()=>{
+  if(!current())return;
+  if(attempt===delays.length){
+   placeholder.textContent='SKU 图片暂未加载';
+   const retry=el('button','','重新加载这张图');
+   retry.type='button';
+   retry.onclick=()=>{
+    if(!current())return;
+    attempt=0;
+    placeholder.textContent='正在重新加载 SKU 图片…';
+    img.src=url;
+    document.getElementById('scanInput')?.focus({preventScroll:true});
+   };
+   placeholder.append(retry);
+   return;
+  }
+  placeholder.textContent='正在重新加载 SKU 图片…';
+  setTimeout(()=>{if(current())img.src=url;},delays[attempt++]);
+ };
+ img.src=url;
+}
 function draw(data,message){
  const currentProductKey=data?productKey(data):'';
- const key=message||JSON.stringify({product:currentProductKey,remarks:data.remarks});
+ const key=message||JSON.stringify({product:currentProductKey,photos:data.items.map(item=>item.pic),remarks:data.remarks});
  if(key===lastKey)return;lastKey=key;
  const hasRemarks=!!data?.remarks.ready&&[data.remarks.remark,data.remarks.picking].some(value=>value.trim());
  if(data)host.style.setProperty('--wxw-qc-width',String(Math.min(data.items.length,3)*480+Math.max(0,Math.min(data.items.length,3)-1)*14+(hasRemarks?300:0))+'px');
  const prev=shadow.querySelector('.panel');
  // Late notes must never tear down already rendered SKU cards or images.
- if(!message&&prev&&renderedKey===currentProductKey){drawRemarks(prev.querySelector('.details'),data);return;}
+ if(!message&&prev&&renderedKey===currentProductKey){prev.querySelectorAll('.sku-photo-slot').forEach((slot,i)=>syncPhoto(slot,data.items[i]));drawRemarks(prev.querySelector('.details'),data);return;}
  const panel=el('div','panel');
  if(message){
   const notice=el('div','empty'+(message===DUPLICATE_MESSAGE?' duplicate':''),message);
@@ -238,12 +290,12 @@ function draw(data,message){
   const list=el('div','items');
   data.items.forEach((item,i)=>{
    const card=el('article','item');if(data.items.length>1)card.append(el('div','props','商品 '+(i+1)+' / '+data.items.length+' · 请逐项核对'));
-   const img=el('img','photo');img.alt=item.name;img.referrerPolicy='no-referrer';img.src=item.pic;
-   img.addEventListener('error',()=>img.replaceWith(el('div','failed-image','图片加载失败，请看原页面')),{once:true});
+   const photo=el('div','sku-photo-slot');
+   syncPhoto(photo,item);
    const spec=el('div','spec'),size=el('div','size'+(/^\d/.test(item.size)?'':' unknown'),item.size);
    if(/^\d/.test(item.size))size.append(el('small','','码'));
    const qty=el('div','quantity'+(item.qty>=2?' alert':''));qty.append(el('small','','应有数量'),el('b','','× '+item.qty));spec.append(size,qty);
-   card.append(img,spec,el('div','name',item.name),el('div','props',item.spec));list.append(card);
+   card.append(photo,spec,el('div','name',item.name),el('div','props',item.spec));list.append(card);
   });
   const details=el('div','details'+(data.items.length>1?' multiple':''));
   details.append(list);drawRemarks(details,data);panel.append(details);
