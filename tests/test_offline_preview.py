@@ -141,6 +141,8 @@ if __name__ == '__main__':
     parser.add_argument('--screenshots', type=Path, help='Private output folder for screenshots')
     args = parser.parse_args()
     if args.preview:
+        if args.screenshots and args.screenshots.resolve().is_relative_to(ROOT):
+            parser.error('Private screenshots must be outside the public repository')
         result = check_preview(args.preview, args.screenshots)
     else:
         with tempfile.TemporaryDirectory(prefix='wxw-offline-preview-') as tmp:

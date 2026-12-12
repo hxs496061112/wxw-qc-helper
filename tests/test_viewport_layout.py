@@ -105,7 +105,7 @@ def main():
         page.wait_for_timeout(600)
         page.evaluate('''()=>{window.layoutMutations=0;window.layoutWatcher=new MutationObserver(r=>layoutMutations+=r.length);layoutWatcher.observe(document.querySelector('.section'),{subtree:true,attributes:true,attributeFilter:['class','style']})}''')
         page.wait_for_timeout(1100)
-        assert page.evaluate('layoutMutations')<5,page.evaluate('layoutMutations')
+        assert page.evaluate('layoutMutations')==0,page.evaluate('layoutMutations')
         page.evaluate('layoutWatcher.disconnect()')
         # Mixed quantities stay per SKU rather than counting the number of cards.
         page.locator('.sign').nth(1).evaluate('(e)=>e.textContent="x2"')

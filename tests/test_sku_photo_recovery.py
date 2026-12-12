@@ -66,6 +66,15 @@ with TemporaryDirectory() as tmp, sync_playwright() as p:
         expect(host.locator('img.photo')).to_have_attribute('src','https://example.test/new.svg')
         page.wait_for_timeout(900)
         assert len(stale)==1
+        # Some site templates identify the scan input only by name.
+        page.locator('#scanInput').evaluate("e => {e.name = 'scanInput'; e.removeAttribute('id')}")
+        page.route('**/retry-name.svg', lambda r:r.abort())
+        widget.evaluate("el=>el.__vue__.$props.src='https://example.test/retry-name.svg'")
+        expect(retry).to_be_visible(timeout=13000)
+        page.unroute('**/retry-name.svg')
+        retry.click()
+        expect(host.locator('img.photo')).to_have_attribute('src','https://example.test/retry-name.svg')
+        expect(page.locator('input[name="scanInput"]')).to_be_focused()
         print('Missing image, SKU-only recovery, notes, bounded retries, manual retry and order switch passed.')
     finally:
         browser.close()

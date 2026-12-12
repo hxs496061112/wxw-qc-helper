@@ -75,6 +75,27 @@ class UpdaterTests(unittest.TestCase):
         self.run_updater(payload=ROOT/'dist',production=True)
         self.assertEqual(len(list((self.installed/'backups').iterdir())),before)
 
+    def test_reinstall_repairs_only_missing_launcher(self):
+        self.run_updater(payload=self.v50)
+        launcher = self.installed / 'Launch.ps1'
+        backups = list((self.installed / 'backups').iterdir())
+        launcher.unlink()
+
+        bad = self.profile / 'invalid-signature'
+        shutil.copytree(self.v50, bad)
+        with (bad / 'latest.json').open('ab') as manifest:
+            manifest.write(b' ')
+        self.run_updater(payload=bad, success=False)
+        self.assertFalse(launcher.exists())
+
+        self.run_updater(payload=self.v50)
+        self.assertEqual(launcher.read_bytes(), (self.installed / 'manager/Launch.ps1').read_bytes())
+        existing = b'# stable entry from previous installation'
+        launcher.write_bytes(existing)
+        self.run_updater(payload=self.v50)
+        self.assertEqual(launcher.read_bytes(), existing)
+        self.assertEqual(list((self.installed / 'backups').iterdir()), backups)
+
     def test_upgrade_and_explicit_rollback(self):
         self.run_updater(payload=self.v50)
         self.run_updater(payload=self.v51)

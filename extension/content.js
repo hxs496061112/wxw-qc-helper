@@ -27,10 +27,15 @@ function sizeOf(name,spec){
  const values=[...new Set([...a,...b].filter(v=>+v>=20&&+v<=55))];
  return values.length===1?values[0]:values.length>1?'尺码待核对':'尺码未识别';
 }
-function readRemarks(root,order,codes){
- const unknown={ready:false,remark:'',picking:''};
- const scope=root.closest('.el-card__body');
- if(!scope)return unknown;
+const unknownRemarks={ready:false,remark:'',picking:''};
+let lastTableMatch=null;
+const tableObserver=new MutationObserver(clearTableMatch);
+function clearTableMatch(){
+ tableObserver.disconnect();
+ lastTableMatch=null;
+}
+function readTableRemarks(scope,order,codes){
+ const unknown=unknownRemarks;
  const headers=Array.from(scope.querySelectorAll(':scope>.listview table.vxe-table--header th'));
  const columns={};
  for(const name of ['平台订单号','运单号','备注','拣货备注']){
@@ -44,10 +49,10 @@ function readRemarks(root,order,codes){
  const matched=new Map(),coveredOrders=new Set();
  for(const row of rows){
   const cell=name=>row.querySelector(':scope>td.'+columns[name]);
-  const orderCell=cell('平台订单号'),trackingCell=cell('运单号');
-  if(!orderCell||!trackingCell)continue;
-  const ids=tokens(clean(orderCell)),tracking=clean(trackingCell);
-  if(!ids.length||!ids.every(id=>orders.has(id))||!currentCodes.has(tracking))continue;
+  const ids=tokens(clean(cell('平台订单号')));
+  if(!ids.length||!ids.every(id=>orders.has(id)))continue;
+  const tracking=clean(cell('运单号'));
+  if(!currentCodes.has(tracking))continue;
   const noteCell=cell('备注'),pickCell=cell('拣货备注');
   if(!noteCell||!pickCell)return unknown;
   const value=e=>{
@@ -63,11 +68,33 @@ function readRemarks(root,order,codes){
  if(!matched.size||Array.from(orders).some(id=>!coveredOrders.has(id)))return unknown;
  const values=Array.from(matched.values());
  const join=field=>[...new Set(values.map(v=>v[field]).filter(Boolean))].join('\n\n');
- const notes={ready:true,remark:join('remark'),picking:join('picking')};
+ return {ready:true,remark:join('remark'),picking:join('picking')};
+}
+function readRemarks(root,order,codes){
+ const scope=root.closest('.el-card__body');
+ if(!scope)return unknownRemarks;
+ const lists=scope.querySelectorAll(':scope>.listview');
+ const list=lists.length===1?lists[0]:null;
+ const key=JSON.stringify([order,codes]);
+ // Reuse only a complete match for this exact table and order. The table reader
+ // depends on text, child nodes and classes. Banners are checked on every pass.
+ if(lastTableMatch&&lastTableMatch.list===list&&lastTableMatch.key===key&&!tableObserver.takeRecords().length){
+  return checkBanners(scope,lastTableMatch.notes);
+ }
+ clearTableMatch();
+ const notes=readTableRemarks(scope,order,codes);
+ if(!notes.ready)return unknownRemarks;
+ if(list){
+  tableObserver.observe(list,{childList:true,subtree:true,characterData:true,attributeFilter:['class']});
+  lastTableMatch={list,key,notes};
+ }
+ return checkBanners(scope,notes);
+}
+function checkBanners(scope,notes){
  // Avoid showing stale notes while the current banner and table update.
  const normalized=s=>s.replace(/\s+/g,' ').trim();
  const banners=Array.from(scope.querySelectorAll(':scope>.tips')).filter(visible).map(clean).filter(Boolean);
- if(banners.some(t=>![notes.remark,notes.picking].some(v=>normalized(v).includes(t))))return unknown;
+ if(banners.some(t=>![notes.remark,notes.picking].some(v=>normalized(v).includes(t))))return unknownRemarks;
  return notes;
 }
 // Element UI may replace its img with an error icon before the helper reads it.
@@ -119,6 +146,9 @@ function read(){
 const style='*{box-sizing:border-box}:host{font:14px \"Microsoft YaHei\",sans-serif;color:#203e33}.panel{container-type:inline-size;background:#fff;border:2px solid #28674d;border-radius:10px;overflow:hidden}.details{display:grid;grid-template-columns:minmax(0,1fr) 300px;align-items:start}.details.no-remarks{grid-template-columns:minmax(0,1fr)}.remarks[hidden]{display:none}.remarks{padding:12px 12px 12px 0;display:grid;gap:14px;min-width:0}.remark-box{padding:16px;border:2px solid #d84c42;border-radius:9px;background:#fff1ec;min-width:0}.remark-label{font-size:17px;font-weight:800;color:#a62b22;margin-bottom:10px}.remark-text{font-size:26px;font-weight:800;line-height:1.5;color:#a4231b;white-space:pre-wrap;overflow-wrap:anywhere}@container(max-width:1230px){.details.multiple{grid-template-columns:minmax(0,1fr)}.details.multiple>.remarks{padding:0 12px 12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}}@container(max-width:750px){.details{grid-template-columns:minmax(0,1fr)}.remarks{padding:0 12px 12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}}.items{padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;align-items:start}.item{min-width:0}.item:only-child{border:0}.item:not(:only-child){border:1px solid #dce8de;border-radius:8px;padding:10px}.photo{width:100%;height:auto;aspect-ratio:1 / 1;max-height:420px;display:block;object-fit:contain;background:#f4f6f2;border-radius:7px}.spec{display:flex;justify-content:center;align-items:center;gap:24px;flex-wrap:wrap;text-align:center;margin:10px 0}.size{font-size:68px;line-height:1.1;font-weight:800;color:#000}.size small{font-size:18px;margin-left:5px}.unknown{font-size:24px;color:#a35d20}.quantity{background:#eef3ed;padding:9px 12px;border-radius:8px;text-align:center}.quantity small{display:block;font-size:12px}.quantity b{display:block;font-size:32px;font-weight:500}.quantity.alert{background:#fff0ef;border:2px solid #d52b2b;color:#bd2020}.quantity.alert b,.quantity.alert small{font-weight:800}.name{text-align:center;font-size:28px;font-weight:800;line-height:1.35;overflow-wrap:anywhere}.name+.props{text-align:center}.props{font-size:12px;color:#6b7c70;line-height:1.5;overflow-wrap:anywhere;margin-top:5px}.empty{padding:38px 18px;text-align:center;color:#8a632f;font-size:16px;line-height:1.8}.failed-image{height:120px;display:grid;place-items:center;color:#a4482d}';
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
 // Keep the website's own input, listeners, buttons and table nodes in place.
+function scanInput(){
+ return document.getElementById('scanInput')||document.querySelector('input[name="scanInput"]');
+}
 function syncWorkspace(){
  const input=document.querySelector('input#scanInput,input[name="scanInput"]');
  const section=input?.closest('.section');
@@ -128,7 +158,8 @@ function syncWorkspace(){
  if(!workspace)return;
  if(!workspace.classList.contains('wxw-qc-workspace'))workspace.classList.add('wxw-qc-workspace');
  for(const child of workspace.children){
-  if(child!==navbar&&!child.classList.contains('wxw-qc-counter')&&/^累计扫描\s*\d+/.test(clean(child))&&!child.querySelector('input,button,.center-body'))child.classList.add('wxw-qc-counter');
+  if(child===navbar||child.classList.contains('wxw-qc-counter')||child.querySelector('input,button,.center-body'))continue;
+  if(/^累计扫描\s*\d+/.test(clean(child)))child.classList.add('wxw-qc-counter');
  }
 }
 function clearWorkspace(){
@@ -183,7 +214,8 @@ function fitWorkspace(){
  if(!workspace||!host?.isConnected||!workspace.contains(host))return;
  const history=workspace.querySelector('.el-card__body>.listview');
  const historyPreview=Math.round(Math.min(144,Math.max(96,innerHeight*0.14)));
- host.classList.add('viewport-fit');host.classList.toggle('short-view',innerHeight<800);
+ host.classList.toggle('viewport-fit',true);
+ host.classList.toggle('short-view',innerHeight<800);
  const count=shadow.querySelectorAll('.item').length;
  setStyle(bound,'--wxw-qc-native-count',String(bound.querySelectorAll(':scope>.right-center').length||1));
  const info=bound.parentElement.querySelector(':scope>.body-left');
@@ -214,7 +246,7 @@ function fitWorkspace(){
 function mount(root){
  if(bound===root&&host?.isConnected)return;
  if(bound){bound.classList.remove('wxw-qc-layout');for(const name of ['--wxw-qc-native-height','--wxw-qc-info-height','--wxw-qc-native-count'])bound.style.removeProperty(name);}
- host?.remove();root.querySelector(':scope>#'+ID)?.remove();bound=root;host=document.createElement('section');host.id=ID;host.dataset.version='0.8.4';host.setAttribute('aria-label','质检放大');
+ host?.remove();root.querySelector(':scope>#'+ID)?.remove();bound=root;host=document.createElement('section');host.id=ID;host.dataset.version='0.8.5';host.setAttribute('aria-label','质检放大');
  shadow=host.attachShadow({mode:'open'});const css=el('style');css.textContent=style+'.order-total{margin:12px 12px 0;padding:12px;display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap}.order-total small{font-size:24px;font-weight:800;line-height:1.2}.order-total b{font-size:36px;font-weight:800;line-height:1.2}';shadow.append(css);
  css.textContent+=fitStyle;
  root.classList.add('wxw-qc-layout');root.append(host);lastKey='';renderedKey='';fitKey='';
@@ -259,7 +291,7 @@ function syncPhoto(slot,item){
     attempt=0;
     placeholder.textContent='正在重新加载 SKU 图片…';
     img.src=url;
-    document.getElementById('scanInput')?.focus({preventScroll:true});
+    scanInput()?.focus({preventScroll:true});
    };
    placeholder.append(retry);
    return;
@@ -306,6 +338,7 @@ function draw(data,message){
 // Bound the delay: unrelated animations must not postpone rendering forever.
 function schedule(){if(timer===null)timer=setTimeout(()=>{timer=null;update();},150);}
 function detach(){
+ clearTableMatch();
  host?.remove();bound?.classList.remove('wxw-qc-layout');
  bound?.style.removeProperty('--wxw-qc-native-height');fitKey='';
  bound?.style.removeProperty('--wxw-qc-info-height');bound?.style.removeProperty('--wxw-qc-native-count');
@@ -333,7 +366,7 @@ function update(){
  const root=data?.root||Array.from(document.querySelectorAll('.center-body>.body-right')).find(visible);
  if(!root){detach();return;}
  mount(root);
- host.style.setProperty('--wxw-qc-rows',String(Array.from(root.querySelectorAll(':scope>.right-center')).filter(visible).length||1));
+ setStyle(host,'--wxw-qc-rows',String(Array.from(root.querySelectorAll(':scope>.right-center')).filter(visible).length||1));
  if(pending){
   const c=counters();
   // Cache only a new notice from this attempt; old alerts and order notes are not evidence.
@@ -349,10 +382,18 @@ function update(){
  pending=null;draw(data);
  }finally{fitWorkspace();}
 }
-function begin(code){syncRoute();if(!activeRoute)return;pending={counter:counters(),code:code||null,duplicate:false,previousNotices:new Map(duplicateNotices().map(({node,text})=>[node,text]))};candidate='';lastKey='';if(shadow)draw(null,'等待本次扫码结果，上一单已清除');schedule();}
+function begin(code){
+ syncRoute();
+ if(!activeRoute)return;
+ clearTableMatch();
+ pending={counter:counters(),code:code||null,duplicate:false,previousNotices:new Map(duplicateNotices().map(({node,text})=>[node,text]))};
+ candidate='';lastKey='';
+ if(shadow)draw(null,'等待本次扫码结果，上一单已清除');
+ schedule();
+}
 document.addEventListener('input',e=>{if(e.target.matches('input#scanInput,input[name="scanInput"]')&&e.target.value&&!pending)begin();},true);
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input#scanInput,input[name="scanInput"]'))begin(e.target.value.trim());},true);
-document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&clean(b)==='扫描')begin(document.getElementById('scanInput')?.value.trim());},true);
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&clean(b)==='扫描')begin(scanInput()?.value.trim());},true);
 // pushState/replaceState do not emit popstate. A small route heartbeat handles
 // SPA entry and recovers if the framework replaces the result subtree.
 window.addEventListener('popstate',schedule);

@@ -161,6 +161,19 @@ function Recover-Pending {
     Remove-Item -LiteralPath (Safe-Path $journalPath) -Force
     Write-Host '已恢复上次未完成更新前的版本。'
 }
+function Install-MissingLauncher {
+    $launcher=Safe-Path (Join-Path $script:Root 'Launch.ps1')
+    if(Test-Path -LiteralPath $launcher){return}
+    $source=Safe-Path (Join-Path $script:Root 'manager/Launch.ps1')
+    # Publish a complete file without overwriting an existing stable entry point.
+    $temp=Safe-Path ($launcher+'.'+[guid]::NewGuid().ToString('N')+'.tmp')
+    try {
+        [IO.File]::Copy($source,$temp,$false)
+        [IO.File]::Move($temp,$launcher)
+    } finally {
+        if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force}
+    }
+}
 function Apply-Bundle([byte[]]$Archive,[byte[]]$Json,[byte[]]$Signature,$Info) {
     $stage=Safe-Path (Join-Path $script:Root ('.stage-'+[guid]::NewGuid().ToString('N')))
     try {
@@ -185,10 +198,7 @@ function Apply-Bundle([byte[]]$Archive,[byte[]]$Json,[byte[]]$Signature,$Info) {
             [IO.File]::WriteAllBytes((Safe-Path (Join-Path $script:Root 'current.json')),$Json)
             [IO.File]::WriteAllBytes((Safe-Path (Join-Path $script:Root 'current.sig')),$Signature)
             Save-Json (Join-Path $script:Root 'install-state.json') @{product='wxw-qc-helper';version=$Info.version;installedAt=(Get-Date).ToString('o')}
-            $launcher=Safe-Path (Join-Path $script:Root 'Launch.ps1')
-            if(-not (Test-Path -LiteralPath $launcher)){
-                Copy-Item -LiteralPath (Join-Path $script:Root 'manager/Launch.ps1') -Destination $launcher
-            }
+            Install-MissingLauncher
             if($existing -contains 'current.zip'){Save-Json (Join-Path $script:Root 'last-good.json') @{backup=$backupRelative}}
             Remove-Item -LiteralPath (Safe-Path (Join-Path $script:Root 'pending-update.json')) -Force
         } catch {Recover-Pending;throw}
@@ -270,6 +280,7 @@ try {
     if(Test-Path -LiteralPath $installed){$currentVersion=[version](Read-Json $installed).version}
     if($Mode -ne 'Rollback' -and [version]$info.version -lt $currentVersion){throw '线上版本低于本机版本，未执行降级。'}
     if($Mode -ne 'Rollback' -and [version]$info.version -eq $currentVersion -and (Test-Files $script:Root $info)){
+        if($Mode -eq 'Install'){Install-MissingLauncher}
         Finish-Integration
         Notify-Result ('本机文件已是最新版本 '+$info.version+'。以后直接在 Edge 点「重新加载」检查更新，成功后刷新扫码页。')
         return
