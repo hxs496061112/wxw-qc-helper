@@ -7,6 +7,7 @@ function Read-Exact([int]$Count){
     return ,$bytes
 }
 $child=$null
+$code='launch'
 try{
     $length=[BitConverter]::ToInt32((Read-Exact 4),0)
     if($length -lt 1 -or $length -gt 4096){throw 'Invalid message length'}
@@ -23,12 +24,18 @@ try{
     $start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
     $child=[Diagnostics.Process]::Start($start)
     $stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.ReadToEndAsync()
-    if(-not $child.WaitForExit(120000)){$child.Kill();$child.WaitForExit();throw 'Update timed out'}
+    if(-not $child.WaitForExit(120000)){$code='timeout';$child.Kill();$child.WaitForExit();throw 'Update timed out'}
+    # Only forward a bounded stage identifier. Never pass command output,
+    # download URLs, local paths or exception text to the extension.
+    if($stdout.Result -cmatch '(?m)^WXW_QC_ERROR=([a-z]{1,20})\s*$'){
+        $code=$Matches[1]
+        throw 'Update failed'
+    }
     if($child.ExitCode -ne 0){throw 'Update failed'}
     }
     $manifest=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'extension\manifest.json'))|ConvertFrom-Json
     $result=@{ok=$true;version=$manifest.version;skipped=$skip}
-}catch{$result=@{ok=$false;error='Update unavailable; current extension preserved.'}}
+}catch{$result=@{ok=$false;code=$code}}
 finally{if($child){$child.Dispose()}}
 $bytes=[Text.Encoding]::UTF8.GetBytes(($result|ConvertTo-Json -Compress))
 $header=[BitConverter]::GetBytes([int]$bytes.Length)

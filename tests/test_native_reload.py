@@ -70,6 +70,22 @@ def main():
                     popup.goto(f'chrome-extension://{ID}/popup.html')
                     popup.locator('#status').filter(has_text='更新未完成').wait_for(timeout=15000)
                     assert '99.0.0' in popup.locator('#version').inner_text()
+                    # Only the recognized code should reach the user, never raw process output.
+                    (work / 'Launch.ps1').write_text(
+                        "Write-Output 'synthetic-private-stdout'\n"
+                        "Write-Output 'WXW_QC_ERROR=feed'\n"
+                        "[Console]::Error.WriteLine('synthetic-private-stderr')\n"
+                        "exit 1\n",
+                        encoding='utf-8-sig',
+                    )
+                    popup.locator('#apply').click()
+                    popup.locator('#status').filter(has_text='版本清单').wait_for(timeout=15000)
+                    popup.locator('#apply:enabled').wait_for(timeout=5000)
+                    assert '更新未完成' in popup.locator('#status').inner_text()
+                    assert '99.0.0' in popup.locator('#version').inner_text()
+                    visible = popup.locator('body').inner_text()
+                    assert 'synthetic-private-' not in visible
+                    assert 'WXW_QC_ERROR' not in visible
                     (work/'skip-online-once.json').write_text('{}')
                     page.locator('extensions-item').locator('#dev-reload-button').click()
                     if popup.is_closed():popup=context.new_page()

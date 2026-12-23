@@ -111,10 +111,18 @@ def build(stage, files, instructions, version):
     (stage/'latest.json').write_text(json.dumps(release,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     sign_and_verify(stage, files)
     launcher='@echo off\r\nsetlocal DisableDelayedExpansion\r\nchcp 65001 >nul\r\ntitle Wxw QC Installer\r\necho Installing Wxw QC Helper...\r\n"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0manager\\Setup.ps1"\r\nset "WXW_SETUP_EXIT=%ERRORLEVEL%"\r\necho.\r\necho Installer exit code: %WXW_SETUP_EXIT%\r\necho Please read the result above. Press any key to close this window.\r\npause >nul\r\nexit /b %WXW_SETUP_EXIT%\r\n'
+    diagnostic = '\r\n'.join([
+        '@echo off', 'setlocal DisableDelayedExpansion', 'chcp 65001 >nul',
+        'title Wxw QC Update Check',
+        r'"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0manager\WxwQcUpdater.ps1" -Mode Diagnose -NoUI',
+        'set "WXW_CHECK_EXIT=%ERRORLEVEL%"', 'echo.',
+        'echo Press any key to close this window.', 'pause >nul', 'exit /b %WXW_CHECK_EXIT%', ''
+    ])
     outer=stage/'wxw-qc-installer.zip'
     with zipfile.ZipFile(outer,'w',zipfile.ZIP_DEFLATED) as z:
         prefix=f'旺销王助手在线更新版_v{version}/'
         z.writestr(prefix+'安装或升级.cmd',launcher.encode('ascii'))
+        z.writestr(prefix+'检查更新原因.cmd',diagnostic.encode('ascii'))
         z.writestr(prefix+'使用说明.txt', instructions)
         for name, content in files.items():
             if name.startswith('manager/'):

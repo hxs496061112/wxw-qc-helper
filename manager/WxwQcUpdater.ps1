@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidateSet('Install','Update','Rollback','Status')][string]$Mode='Update',
+    [ValidateSet('Install','Update','Rollback','Status','Diagnose')][string]$Mode='Update',
     [string]$PayloadDirectory='',
     [switch]$NoUI,
     [switch]$InstallIntegration,
@@ -177,7 +177,9 @@ function Install-MissingLauncher {
 function Apply-Bundle([byte[]]$Archive,[byte[]]$Json,[byte[]]$Signature,$Info) {
     $stage=Safe-Path (Join-Path $script:Root ('.stage-'+[guid]::NewGuid().ToString('N')))
     try {
+        $script:Step='integrity'
         Expand-Verified $Archive $Info $stage
+        $script:Step='apply'
         $backupRelative='backups/'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N')
         $backup=Safe-Path (Join-Path $script:Root $backupRelative)
         [void][IO.Directory]::CreateDirectory($backup)
@@ -244,12 +246,61 @@ function Notify-Result([string]$Text,[bool]$Failed=$false) {
         [Windows.Forms.MessageBox]::Show($Text,'旺销王质检放大助手',[Windows.Forms.MessageBoxButtons]::OK,$icon)|Out-Null
     }
 }
+function Show-LocalChecks {
+    Write-Host '旺销王质检助手 · 更新检查（只读，不安装）'
+    $healthy=$true
+    try {
+        $v=(Read-Json (Safe-Path (Join-Path $script:Root 'extension/manifest.json'))).version
+        if($v -isnot [string] -or $v -notmatch '^[0-9]{1,5}(\.[0-9]{1,5}){2,3}$'){throw 'version'}
+        Write-Host "本机扩展文件版本  $v"
+    } catch {Write-Host '未读到本机扩展版本。' -ForegroundColor Yellow;$healthy=$false}
+    try {
+        $marker=Safe-Path (Join-Path $script:Root '.wxw-qc-install')
+        if([IO.File]::ReadAllText($marker) -ne 'wxw-qc-helper-v1'){throw 'marker'}
+        foreach($file in 'Launch.ps1','NativeHost.cmd','NativeHost.ps1','manager/WxwQcUpdater.ps1','manager/trusted-key.xml'){
+            if(-not (Test-Path -LiteralPath (Safe-Path (Join-Path $script:Root $file)) -PathType Leaf)){throw 'missing'}
+        }
+        Write-Host '本机更新入口文件齐全。'
+    } catch {Write-Host '安装标记或更新入口文件异常。' -ForegroundColor Yellow;$healthy=$false}
+    try {
+        $path=Safe-Path (Join-Path $script:Root 'native-host.json')
+        $registered=[Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Edge\NativeMessagingHosts\com.wxw.qc.updater','',$null)
+        $hostInfo=Read-Json $path
+        if($registered -ine $path -or $hostInfo.name -cne 'com.wxw.qc.updater' -or $hostInfo.type -cne 'stdio' -or
+           $hostInfo.path -ine (Join-Path $script:Root 'NativeHost.cmd') -or
+           $hostInfo.allowed_origins -cnotcontains 'chrome-extension://hldbbmhhmgjcfmlbkglekcigjkbefobe/'){throw 'registration'}
+        Write-Host 'Edge 更新组件登记路径和助手 ID 匹配。'
+    } catch {Write-Host 'Edge 更新组件登记缺失或不匹配。' -ForegroundColor Yellow;$healthy=$false}
+    if(Test-Path -LiteralPath (Join-Path $script:Root 'pending-update.json')){
+        Write-Host '上次更新仍有待恢复记录。' -ForegroundColor Yellow;$healthy=$false
+    }
+    return $healthy
+}
+function Show-DownloadProblem($Exception) {
+    $stage=@{feed='下载版本清单';manifest='读取版本清单';signature='下载签名';verify='验证签名或清单';archive='下载更新包';integrity='校验更新包'}
+    Write-Host ('检查中断于「'+$stage[$script:Step]+'」') -ForegroundColor Red
+    $reason=$Exception
+    while($reason -and $reason -isnot [Net.WebException]){$reason=$reason.InnerException}
+    if($reason){
+        Write-Host ('网络状态  '+$reason.Status)
+        if($reason.Response -is [Net.HttpWebResponse]){Write-Host ('HTTP  '+[int]$reason.Response.StatusCode)}
+    }
+    Write-Host '请拍下这个窗口。可运行同目录的“安装或升级.cmd”离线安装。'
+}
 if($LibraryOnly){return}
 $lock=$null
 try {
-    Initialize-Root
-    try{$lock=[IO.File]::Open((Safe-Path (Join-Path $script:Root 'update.lock')),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch{throw '已有一个安装或更新程序正在运行，请等它完成。'}
-    Recover-Pending
+    $script:Step='init'
+    if($Mode -eq 'Diagnose'){
+        # Never initialize, recover, create locks, register or install in diagnostic mode.
+        $localOk=Show-LocalChecks
+    } else {
+        Initialize-Root
+        $script:Step='lock'
+        try{$lock=[IO.File]::Open((Safe-Path (Join-Path $script:Root 'update.lock')),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch{throw '已有一个安装或更新程序正在运行，请等它完成。'}
+        $script:Step='recover'
+        Recover-Pending
+    }
     if($Mode -eq 'Status') {
         $state=Join-Path $script:Root 'install-state.json'
         if(Test-Path -LiteralPath $state){Write-Output ([IO.File]::ReadAllText($state))}else{Write-Output '尚未安装。'}
@@ -267,18 +318,34 @@ try {
         $sig=[IO.File]::ReadAllBytes((Join-Path $saved 'current.sig'))
     } else {
         Write-Host '正在检查线上版本，请稍候……'
+        $script:Step='feed'
         $checkId=[guid]::NewGuid().ToString('N')
         $json=Download-Bytes ($script:Feed+'latest.json?check='+$checkId) 262144
         # Use the matching immutable signature even if latest changes during the check.
+        $script:Step='manifest'
         $candidate=([Text.Encoding]::UTF8.GetString($json)|ConvertFrom-Json).version
         if($candidate -isnot [string] -or $candidate -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?\z'){throw '版本清单格式不正确。'}
+        $script:Step='signature'
         $sig=Download-Bytes ($script:ReleaseBase+'v'+$candidate+'/latest.sig') 8192
     }
+    $script:Step='verify'
     $info=Verify-Release $json $sig
+    if($Mode -eq 'Diagnose'){
+        Write-Host ('线上版本  '+$info.version+'，签名验证通过。')
+        $script:Step='archive'
+        $archive=Download-Bytes $info.url 8388608
+        $script:Step='integrity'
+        if((Hash-Bytes $archive) -cne $info.sha256){throw 'digest'}
+        Write-Host '更新包下载与校验通过。' -ForegroundColor Green
+        if(-not $localOk){Write-Host '本机检查有异常，请用同目录的安装包修复。' -ForegroundColor Yellow;exit 1}
+        Write-Host '本次只核对登记、文件和下载，未尝试写入更新或调用浏览器。'
+        return
+    }
+    $script:Step='local'
     $currentVersion=[version]'0.0.0'
     $installed=Join-Path $script:Root 'extension\manifest.json'
     if(Test-Path -LiteralPath $installed){$currentVersion=[version](Read-Json $installed).version}
-    if($Mode -ne 'Rollback' -and [version]$info.version -lt $currentVersion){throw '线上版本低于本机版本，未执行降级。'}
+    if($Mode -ne 'Rollback' -and [version]$info.version -lt $currentVersion){$script:Step='stale';throw '线上版本低于本机版本，未执行降级。'}
     if($Mode -ne 'Rollback' -and [version]$info.version -eq $currentVersion -and (Test-Files $script:Root $info)){
         if($Mode -eq 'Install'){Install-MissingLauncher}
         Finish-Integration
@@ -288,7 +355,7 @@ try {
     Write-Host ('正在校验并安装版本 '+$info.version+'……')
     if($Mode -eq 'Install'){$archive=[IO.File]::ReadAllBytes((Join-Path $PayloadDirectory 'wxw-qc-update.zip'))}
     elseif($Mode -eq 'Rollback'){$archive=[IO.File]::ReadAllBytes((Join-Path $saved 'current.zip'))}
-    else {$archive=Download-Bytes $info.url 8388608}
+    else {$script:Step='archive';$archive=Download-Bytes $info.url 8388608}
     Apply-Bundle $archive $json $sig $info
     if($Mode -eq 'Rollback'){Save-Json (Join-Path $script:Root 'skip-online-once.json') @{version=$info.version}}
     Finish-Integration
@@ -299,6 +366,13 @@ try {
     }
     Notify-Result $text
 } catch {
+    if($Mode -eq 'Diagnose'){Show-DownloadProblem $_.Exception;exit 1}
+    if($Mode -eq 'Update' -and $NoUI){
+        # Old installed Launch.ps1 wrappers swallow a nested "exit 1".
+        # A terminating error also reaches those legacy entry points.
+        Write-Host ('WXW_QC_ERROR='+$script:Step)
+        throw 'WXW_QC_UPDATE_FAILED'
+    }
     Notify-Result ("操作未完成："+$_.Exception.Message+"`r`n请检查网络或联系维护人员，勿删除原扩展目录。") $true
     exit 1
 } finally {if($lock){$lock.Dispose()}}

@@ -56,6 +56,38 @@ def main():
                 assert winreg.QueryValueEx(opened,'')[0]==str(root/'native-host.json')
             assert (root/'NativeHost.cmd').exists()
             assert list((work/'profile/WxwQcHelper-Setup').glob('*.txt'))
+            # The diagnostic entry shares the real verifier. Only the network
+            # transport in this extracted copy reads the bundled test response.
+            runner=package/'manager/WxwQcUpdater.ps1'
+            original=runner.read_text(encoding='utf-8-sig')
+            stub=r"""
+    $asset=([uri]$Url).Segments[-1]
+    if($env:TEST_STOP -eq $asset){throw [Net.WebException]::new('SYNTHETIC_RAW_FAILURE',[Net.WebExceptionStatus]::Timeout)}
+    if($env:TEST_CORRUPT -eq $asset){return ,([byte[]](1,2,3))}
+    return ,([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot ('..\payload\'+$asset))))
+"""
+            start=original.index('\n',original.index('function Download-Bytes'))
+            runner.write_text(original[:start]+stub+original[start:],encoding='utf-8-sig')
+            check=package/'检查更新原因.cmd'
+            def snapshot():
+                return {p.relative_to(root):(p.read_bytes(),p.stat().st_mtime_ns)
+                        for p in root.rglob('*') if p.is_file()}
+            before=snapshot()
+            for extra,result,wanted in [
+                    ({},0,'更新包下载与校验通过'),
+                    ({'TEST_STOP':'latest.json'},1,'下载版本清单'),
+                    ({'TEST_STOP':'latest.sig'},1,'下载签名'),
+                    ({'TEST_CORRUPT':'latest.sig'},1,'验证签名或清单'),
+                    ({'TEST_STOP':'wxw-qc-update.zip'},1,'下载更新包'),
+                    ({'TEST_CORRUPT':'wxw-qc-update.zip'},1,'校验更新包')]:
+                code,output=launch(check,{**env,**extra})
+                assert code==result and wanted in output and '本机扩展文件版本  '+expected in output,output
+                assert 'SYNTHETIC_RAW_FAILURE' not in output and str(work) not in output,output
+                assert snapshot()==before
+            fresh=work/'missing'
+            code,output=launch(check,dict(env,LOCALAPPDATA=str(fresh)))
+            assert code!=0 and '未读到本机扩展版本' in output and not fresh.exists(),output
+            runner.write_text(original,encoding='utf-8-sig')
             # A malformed extraction must report failure, leave window open, and preserve the install.
             (package/'payload/latest.sig').unlink()
             code,output=launch(cmd,env)

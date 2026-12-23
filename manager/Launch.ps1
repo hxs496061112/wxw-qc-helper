@@ -12,4 +12,7 @@ if(-not (Test-Path -LiteralPath $runner)) {
     }
 }
 if(-not (Test-Path -LiteralPath $runner)){throw 'Updater missing. Please run the original installer again.'}
+# In Windows PowerShell a nested script's exit code otherwise stops here.
+$global:LASTEXITCODE=0
 & $runner -Mode $Mode -NoUI:$NoUI
+exit $LASTEXITCODE
