@@ -4,17 +4,20 @@ if(location.hostname!=='v3.wxwerp.com'||globalThis.__wxwQcLiveBooted)return;
 globalThis.__wxwQcLiveBooted=true;
 const ID='wxw-qc-live';
 const DUPLICATE_MESSAGE='这单重复了，重复扫描了。';
+const WAITING='等待本次扫码结果，上一单已清除';
 const onScanPage=()=>/^\/order\/startjob\/?$/.test(location.pathname);
 const routeKey=()=>onScanPage()?location.pathname+'?taskId='+new URL(location.href).searchParams.get('taskId'):'';
 let activeRoute='',observer=null;
 let host=null,shadow=null,bound=null,pending=null,timer=null,lastKey='',renderedKey='',candidate='',candidateTime=0;
 let workspace=null,fitKey='';
+let shownCodes=[];
+const tokens=value=>value.split(/[,，;；\s]+/).filter(Boolean);
 const clean=e=>(e?.textContent||'').replace(/\s+/g,' ').trim();
 const visible=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';
 function duplicateNotices(){
  return Array.from(document.querySelectorAll('.el-message,.el-notification,[role="alert"]'))
   .filter(visible).map(node=>({node,text:clean(node)}))
-  .filter(({text})=>/已存在被扫描过的订单|(?:订单|单号).{0,24}(?:重复扫描|重复扫码)|(?:重复扫描|重复扫码).{0,24}(?:订单|单号)/.test(text));
+  .filter(({text})=>/已存在被扫描过的订单|扫码订单已重复|订单扫码已?重复|(?:订单|单号).{0,24}(?:重复扫描|重复扫码)|(?:重复扫描|重复扫码).{0,24}(?:订单|单号)/.test(text));
 }
 function counters(){
  const m=(document.body.innerText||'').match(/累计扫描\s*(\d+)\s*次\s*[,，]\s*成功\s*(\d+)\s*次\s*[,，]\s*失败\s*(\d+)\s*次/);
@@ -43,10 +46,9 @@ function readTableRemarks(scope,order,codes){
   if(ids.length!==1)return unknown;
   columns[name]=ids[0];
  }
- const tokens=value=>value.split(/[,，;；\s]+/).filter(Boolean);
  const orders=new Set(tokens(order)),currentCodes=new Set(codes.flatMap(tokens));
  const rows=Array.from(scope.querySelectorAll(':scope>.listview table.vxe-table--body tbody tr'));
- const matched=new Map(),coveredOrders=new Set();
+ const matched=new Map(),coveredOrders=new Set(),trackings=new Set();
  for(const row of rows){
   const cell=name=>row.querySelector(':scope>td.'+columns[name]);
   const ids=tokens(clean(cell('平台订单号')));
@@ -63,12 +65,13 @@ function readTableRemarks(scope,order,codes){
   const key=JSON.stringify([ids.slice().sort(),tracking]);
   if(matched.has(key)&&JSON.stringify(matched.get(key))!==JSON.stringify(notes))return unknown;
   matched.set(key,notes);
+  trackings.add(tracking);
   ids.forEach(id=>coveredOrders.add(id));
  }
  if(!matched.size||Array.from(orders).some(id=>!coveredOrders.has(id)))return unknown;
  const values=Array.from(matched.values());
  const join=field=>[...new Set(values.map(v=>v[field]).filter(Boolean))].join('\n\n');
- return {ready:true,remark:join('remark'),picking:join('picking')};
+ return {ready:true,remark:join('remark'),picking:join('picking'),tracking:trackings.size===1?[...trackings][0]:''};
 }
 function readRemarks(root,order,codes){
  const scope=root.closest('.el-card__body');
@@ -94,7 +97,7 @@ function checkBanners(scope,notes){
  // Avoid showing stale notes while the current banner and table update.
  const normalized=s=>s.replace(/\s+/g,' ').trim();
  const banners=Array.from(scope.querySelectorAll(':scope>.tips')).filter(visible).map(clean).filter(Boolean);
- if(banners.some(t=>![notes.remark,notes.picking].some(v=>normalized(v).includes(t))))return unknownRemarks;
+ if(banners.some(t=>![notes.remark,notes.picking].some(v=>normalized(v).includes(t))))return {...unknownRemarks,tracking:notes.tracking};
  return notes;
 }
 // Element UI may replace its img with an error icon before the helper reads it.
@@ -176,6 +179,21 @@ function pageTop(node){
  return top;
 }
 const fitStyle=`
+.panel,.order-total{position:relative}
+.panel.paused>.details,.panel.paused>.order-total{visibility:hidden}
+.panel.paused>.empty{position:absolute;inset:0}
+.side-notice{position:absolute;inset:0;padding:0 6px;display:flex;align-items:center;justify-content:space-between;pointer-events:none;font-size:clamp(17px,4.4cqw,26px);font-weight:900;line-height:1.2;color:white}
+.side-notice>span{background:#b51c24;border-radius:6px;padding:4px 9px;white-space:nowrap}
+.side-notice.checking>span{background:#83520b}
+.panel.side-space .order-total{position:static}
+.panel.side-space .side-notice{inset:0 -76px;padding:0;font-size:32px}
+.panel.side-space .side-notice>span{writing-mode:vertical-rl;letter-spacing:3px;padding:16px 11px 13px;border-radius:10px}
+@container(max-width:440px){
+ .side-notice{padding:0 3px;font-size:16px}
+ .side-notice>span{padding:4px}
+ .side-notice>span i{display:none}
+}
+.side-notice i{font-style:normal}
 :host(.viewport-fit) .panel{overflow:visible}
 :host(.viewport-fit) .order-total{margin:8px 8px 0;padding:8px;gap:12px;flex-wrap:nowrap}
 :host(.viewport-fit) .order-total small{font-size:22px}
@@ -246,10 +264,10 @@ function fitWorkspace(){
 function mount(root){
  if(bound===root&&host?.isConnected)return;
  if(bound){bound.classList.remove('wxw-qc-layout');for(const name of ['--wxw-qc-native-height','--wxw-qc-info-height','--wxw-qc-native-count'])bound.style.removeProperty(name);}
- host?.remove();root.querySelector(':scope>#'+ID)?.remove();bound=root;host=document.createElement('section');host.id=ID;host.dataset.version='0.8.5';host.setAttribute('aria-label','质检放大');
+ host?.remove();root.querySelector(':scope>#'+ID)?.remove();bound=root;host=document.createElement('section');host.id=ID;host.dataset.version='0.8.6';host.setAttribute('aria-label','质检放大');
  shadow=host.attachShadow({mode:'open'});const css=el('style');css.textContent=style+'.order-total{margin:12px 12px 0;padding:12px;display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap}.order-total small{font-size:24px;font-weight:800;line-height:1.2}.order-total b{font-size:36px;font-weight:800;line-height:1.2}';shadow.append(css);
  css.textContent+=fitStyle;
- root.classList.add('wxw-qc-layout');root.append(host);lastKey='';renderedKey='';fitKey='';
+ root.classList.add('wxw-qc-layout');root.append(host);lastKey='';renderedKey='';fitKey='';shownCodes=[];
 }
 const productKey=data=>JSON.stringify({order:data.order,total:data.total,items:data.items.map(({name,spec,qty,size})=>({name,spec,qty,size}))});
 function drawRemarks(details,data){
@@ -301,7 +319,58 @@ function syncPhoto(slot,item){
  };
  img.src=url;
 }
-function draw(data,message){
+function sideNotice(kind){
+ const total=shadow.querySelector('.order-total');if(!total)return;
+ const previous=total.querySelector('.side-notice');
+ if(!kind){previous?.remove();return;}
+ // Use the empty gutters only when both fit. On a crowded merged order,
+ // anchor to the two ends of the existing total bar, never over a SKU.
+ const box=host.getBoundingClientRect(),title=bound.querySelector(':scope>.right-title');
+ const space=host.classList.contains('viewport-fit')&&box.height>=230&&title&&
+  box.left-title.getBoundingClientRect().right>=80&&bound.getBoundingClientRect().right-box.right>=80;
+ total.parentElement.classList.toggle('side-space',!!space);
+ if(previous?.classList.contains(kind))return;
+ const notice=el('div','side-notice '+kind);
+ notice.setAttribute('role',kind==='duplicate'?'alert':'status');
+ notice.setAttribute('aria-label',kind==='duplicate'?DUPLICATE_MESSAGE:'正在核对');
+ const left=el('span'),right=el('span');
+ if(kind==='duplicate'){
+  left.append(el('i','','这单'),'重复',el('i','','了'));
+  right.append('重复',el('i','','扫描了'));
+ }else{
+  for(const label of [left,right])label.append(el('i','','正在'),'核对');
+ }
+ notice.append(left,right);
+ if(previous)previous.replaceWith(notice);else total.append(notice);
+}
+// A failure counter can precede the error toast. Keep the card nodes and
+// their footprint while hiding unconfirmed data until the reason arrives.
+function pauseCard(message){
+ const panel=shadow.querySelector('.panel');
+ if(!renderedKey){draw(null,message);return;}
+ sideNotice(null);
+ panel.classList.add('paused');
+ const old=panel.querySelector('.empty');
+ if(!old)panel.append(el('div','empty',message));
+ else if(old.textContent!==message)old.textContent=message;
+}
+function scanCodes(data,acceptedCode){
+ const ids=tokens(data.order);
+ // The left column also contains country and carrier names. Trust only the
+ // matched history waybill or a previously successful scan still on screen.
+ if(data.remarks.ready||data.remarks.tracking){
+  return data.remarks.tracking?[...ids,data.remarks.tracking]:ids;
+ }
+ const known=acceptedCode?[acceptedCode]:renderedKey===productKey(data)?shownCodes:[];
+ return ids.concat(known.filter(code=>!ids.includes(code)&&data.codes.some(c=>c===code||c.endsWith(' '+code))));
+}
+function resumeCard(){
+ const paused=shadow.querySelector('.panel.paused');
+ if(paused){paused.classList.remove('paused');paused.querySelector('.empty')?.remove();}
+}
+function draw(data,message,acceptedCode){
+ shownCodes=data?scanCodes(data,acceptedCode):[];
+ resumeCard();
  const currentProductKey=data?productKey(data):'';
  const key=message||JSON.stringify({product:currentProductKey,photos:data.items.map(item=>item.pic),remarks:data.remarks});
  if(key===lastKey)return;lastKey=key;
@@ -342,7 +411,7 @@ function detach(){
  host?.remove();bound?.classList.remove('wxw-qc-layout');
  bound?.style.removeProperty('--wxw-qc-native-height');fitKey='';
  bound?.style.removeProperty('--wxw-qc-info-height');bound?.style.removeProperty('--wxw-qc-native-count');
- host=null;shadow=null;bound=null;lastKey='';renderedKey='';candidate='';
+ host=null;shadow=null;bound=null;lastKey='';renderedKey='';candidate='';shownCodes=[];
 }
 function syncRoute(){
  const next=routeKey();
@@ -357,6 +426,18 @@ function syncRoute(){
   observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','style','class']});
  }
 }
+function readDuplicateResult(){
+ for(const {node,text} of duplicateNotices()){
+  if(pending.previousNotices.get(node)===text)continue;
+  pending.duplicate=true;
+  // The site's toast usually contains a platform order ID, not the scanned
+  // waybill. Merged shipments can report just one of their constituent IDs.
+  const ids=text.match(/\bG\d+\b/gi)||[];
+  const suffix=text.match(/已存在被扫描过的订单[\s:：]*([A-Za-z0-9_-]+)/);
+  if(suffix)ids.push(suffix[1]);
+  for(const id of ids)pending.orders.add(id);
+ }
+}
 function update(){
  syncRoute();
  if(!activeRoute)return;
@@ -367,31 +448,64 @@ function update(){
  if(!root){detach();return;}
  mount(root);
  setStyle(host,'--wxw-qc-rows',String(Array.from(root.querySelectorAll(':scope>.right-center')).filter(visible).length||1));
+ let repeat=false;
  if(pending){
   const c=counters();
   // Cache only a new notice from this attempt; old alerts and order notes are not evidence.
-  if(duplicateNotices().some(({node,text})=>pending.previousNotices.get(node)!==text))pending.duplicate=true;
-  if(c&&pending.counter&&c.fail>pending.counter.fail){draw(null,pending.duplicate?DUPLICATE_MESSAGE:'本次扫码失败，请核对原页面');return;}
-  if(!c||!pending.counter||c.success<=pending.counter.success){draw(null,'等待本次扫码结果，上一单已清除');return;}
+  readDuplicateResult();
+  const rapid=pending.previousScan&&c&&c.success>pending.previousScan.success;
+  const matches=data&&pending.code&&scanCodes(data,rapid?pending.code:null).includes(pending.code);
+  const sameCard=matches&&shownCodes.includes(pending.code)&&renderedKey===productKey(data);
+  if(c&&pending.counter&&c.fail>pending.counter.fail){
+   pending.ended=true;
+   if(!pending.duplicate){
+    const message='本次扫码失败，请核对原页面';
+    if(sameCard)pauseCard(message);else draw(null,message);
+    return;
+   }
+   if(!matches||(!sameCard&&!rapid)||[...pending.orders].some(id=>!tokens(data.order).includes(id))){
+    draw(null,DUPLICATE_MESSAGE);return;
+   }
+   if(sameCard){draw(data);sideNotice('duplicate');return;}
+   // First scan succeeded but the second identical scan arrived before paint.
+   // Use the normal stability check only for this verified pair of attempts.
+   repeat=true;
+  }else if(!c||!pending.counter||c.success<=pending.counter.success){
+   if(sameCard)sideNotice('checking');
+   else if(!pending.code&&renderedKey)pauseCard(WAITING);
+   else draw(null,WAITING);
+   return;
+  }
  }
- if(pending?.code&&data&&!data.codes.some(c=>c===pending.code||c.endsWith(' '+pending.code))){draw(null,'等待当前扫描码对应的订单，请核对原页面');return;}
+ if(!repeat&&pending?.code&&data&&!data.codes.some(c=>c===pending.code||c.endsWith(' '+pending.code))){draw(null,'等待当前扫描码对应的订单，请核对原页面');return;}
  if(!data){candidate='';draw(null,'当前商品信息不完整，请核对原页面');return;}
  const sig=productKey(data);
  if(sig!==candidate){candidate=sig;candidateTime=Date.now();draw(null,'正在核对当前单…');schedule();return;}
  if(Date.now()-candidateTime<140){schedule();return;}
- pending=null;draw(data);
+ draw(data,null,pending?.code);
+ if(!repeat)pending=null;
+ else pending.previousScan=null;
+ sideNotice(repeat?'duplicate':null);
  }finally{fitWorkspace();}
 }
 function begin(code){
  syncRoute();
  if(!activeRoute)return;
  clearTableMatch();
- pending={counter:counters(),code:code||null,duplicate:false,previousNotices:new Map(duplicateNotices().map(({node,text})=>[node,text]))};
- candidate='';lastKey='';
- if(shadow)draw(null,'等待本次扫码结果，上一单已清除');
+ const previousScan=code&&pending?.code===code&&!pending.ended?pending.counter:null;
+ pending={counter:counters(),code:code||null,previousScan,duplicate:false,orders:new Set(),previousNotices:new Map(duplicateNotices().map(({node,text})=>[node,text]))};
+ candidate='';
+ if(shadow){
+  sideNotice(null);
+  const input=scanInput()?.value.trim();
+  if(code&&shownCodes.includes(code)){resumeCard();sideNotice('checking');}
+  // Do not blank the picture for each keystroke of a scanner burst. A
+  // partial code still waiting at the next update pauses the card.
+  else if(code||!input||!shownCodes.some(value=>value.startsWith(input)))draw(null,WAITING);
+ }
  schedule();
 }
-document.addEventListener('input',e=>{if(e.target.matches('input#scanInput,input[name="scanInput"]')&&e.target.value&&!pending)begin();},true);
+document.addEventListener('input',e=>{if(e.target.matches('input#scanInput,input[name="scanInput"]')&&e.target.value&&(!pending||pending.ended))begin();},true);
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input#scanInput,input[name="scanInput"]'))begin(e.target.value.trim());},true);
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&clean(b)==='扫描')begin(scanInput()?.value.trim());},true);
 // pushState/replaceState do not emit popstate. A small route heartbeat handles

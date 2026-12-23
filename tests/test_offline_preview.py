@@ -74,21 +74,34 @@ def check_preview(preview, screenshots=None):
         page.route('http*://**/*', lambda r: (requests.append(r.request.method), r.abort()))
         page.goto(preview.resolve().as_uri())
         expected = {'single': [1], 'double': [2], 'two': [1, 1], 'mixed': [1, 2],
-                    'three': [1, 1, 1], 'notes': [1, 1], 'no-notes': [1, 1]}
+                    'three': [1, 1, 1], 'notes': [1, 1], 'no-notes': [1, 1], 'duplicate': [1]}
         results = []
-        for scene in ['saved', *expected, 'duplicate', 'failure', 'waiting']:
+        for scene in ['saved', *expected, 'failure', 'waiting']:
             page.locator('#scene').select_option(scene)
             page.wait_for_timeout(1600)
             frame = page.frames[-1]
             host = frame.locator('#wxw-qc-live')
             assert host.count() == 1, scene
             assert host.get_attribute('data-version') == json.loads((ROOT / 'extension/manifest.json').read_text(encoding='utf-8'))['version']
-            if scene in ('duplicate', 'failure', 'waiting'):
-                wanted = {'duplicate': '这单重复了，重复扫描了。', 'failure': '本次扫码失败，请核对原页面',
+            if scene in ('failure', 'waiting'):
+                wanted = {'failure': '本次扫码失败，请核对原页面',
                           'waiting': '等待本次扫码结果，上一单已清除'}[scene]
                 expect(host.locator('.empty')).to_have_text(wanted)
-                assert host.locator('.photo').count() == 0, scene
+                assert host.locator('.photo, .duplicate').count() == 0, scene
             else:
+                if scene == 'duplicate':
+                    expect(host.locator('.duplicate')).to_contain_text('重复')
+                    expect(host.locator('.duplicate')).to_be_visible()
+                    expect(host.locator('.item img.photo')).to_be_visible()
+                    expect(host.locator('.item .name')).to_be_visible()
+                    # Compare against the current SKU without exporting private image data.
+                    assert host.evaluate(r"""host => {
+                        const card = host.shadowRoot.querySelector('.item');
+                        const original = host.parentElement.querySelector('.right-center .select-center');
+                        const name = original.querySelector('.wrap').textContent.replace(/\s+/g, ' ').trim();
+                        return name && card.querySelector('.name').textContent === name &&
+                            card.querySelector('img.photo').src === original.querySelector('.select-image img').src;
+                    }"""), scene
                 assert host.locator('.item').count() > 0, scene
                 if scene in expected:
                     quantities = expected[scene]

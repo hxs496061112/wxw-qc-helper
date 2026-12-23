@@ -68,7 +68,8 @@ function runScene(config){
  if(scene!=='saved'){
   const quantities={single:[1],double:[2],two:[1,1],mixed:[1,2],three:[1,1,1],notes:[1,1],'no-notes':[1,1],duplicate:[1],failure:[1],waiting:[1]}[scene];
   if(!quantities)throw new Error('未知演练场景');
-  const testOrder='DEMO-ORDER-001',testTracking='DEMO-TRACK-001';
+  const testOrder=scene==='duplicate'?'G20260101000000000000001':'DEMO-ORDER-001';
+  const testTracking=scene==='duplicate'?'TGE2026010100001SH':'DEMO-TRACK-001';
   if(order)order.textContent=testOrder;
   if(tracking)tracking.textContent=testTracking;
   scope.querySelectorAll(':scope>.tips').forEach(e=>e.remove());
@@ -95,18 +96,26 @@ function runScene(config){
    }
   }
  }
- function simulate(kind){
+ function simulate(kind,attempt=0){
+  // Rescan only after the helper has displayed the original SKU.
+  if(kind==='duplicate'&&config.mode==='latest'&&!root.querySelector('#wxw-qc-live')?.shadowRoot?.querySelector('.item img.photo')){
+   if(attempt<40)setTimeout(()=>simulate(kind,attempt+1),100);
+   else notify('商品图尚未就绪，请重置画面后重试');
+   return;
+  }
   document.querySelectorAll('[data-preview-toast]').forEach(e=>e.remove());
   if(!input)return;
-  const code=clean(tracking);
-  input.value=code;input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  const code=kind==='duplicate'?clean(tracking):'DEMO-TRACK-NEXT';
+  input.value=code;
+  if(kind==='duplicate')input.dispatchEvent(new Event('input',{bubbles:true}));
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
   setTimeout(()=>{
    if(kind==='waiting'){notify('等待结果演练 · 未连接任何业务接口');return}
    const [all,ok,fail]=counters();
    if(kind==='duplicate'||kind==='failure'){
     const toast=document.createElement('div');toast.className='el-message el-message--error';toast.dataset.previewToast='true';
     toast.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:999999;padding:14px 22px;background:#fff0ef;color:#bd2020;border:1px solid #e0b8b5;border-radius:6px';
-    toast.textContent=kind==='duplicate'?'已存在被扫描过的订单 '+clean(order):'离线演练：本次扫码失败';document.body.append(toast);
+    toast.textContent=kind==='duplicate'?'已存在被扫描过的订单'+clean(order):'离线演练：本次扫码失败';document.body.append(toast);
     setCounter(all+1,ok,fail+1);
    }else setCounter(all+1,ok+1,fail);
    input.value='';notify('离线演练完成 · 没有提交真实扫码');
@@ -131,7 +140,7 @@ function render(){
  const n=payload.nonce,s=payload.snapshot;
  const scriptTag=code=>'<script nonce="'+n+'">'+code.replace(/<\/script/gi,'<\\/script')+'<\/script>';
  const styleTag=css=>'<style>'+css.replace(/<\/style/gi,'<\\/style')+'</style>';
- const config=JSON.stringify({scene,assets:s.assets}).replace(/</g,'\\u003c');
+ const config=JSON.stringify({scene,mode,assets:s.assets}).replace(/</g,'\\u003c');
  const csp=`default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'nonce-${n}'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'`;
  const baseCSS='html,body{margin:0}body{'+(s.body_style||'')+'}'+
   '.listview table{table-layout:fixed}.listview .vxe-cell{max-width:100%;overflow-wrap:anywhere}'+
