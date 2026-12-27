@@ -61,7 +61,13 @@ def main():
                 page.evaluate('window.originalInput=document.querySelector("#scanInput");window.originalPhoto=document.querySelector("#wxw-qc-live").shadowRoot.querySelector(".photo")')
                 for width,height in ((2187,1030),(1920,920),(1536,730),(1366,640),(1280,720)):
                     page.set_viewport_size({'width':width,'height':height})
-                    page.wait_for_timeout(500)
+                    # Wait for the resize handler to fit this viewport, not the prior one.
+                    page.wait_for_function("""() => {
+                        const host = document.querySelector('#wxw-qc-live');
+                        return host.classList.contains('short-view') === (innerHeight < 800)
+                            && host.getBoundingClientRect().bottom <= innerHeight - 95
+                            && document.querySelector('.listview').getBoundingClientRect().top <= innerHeight - 80;
+                    }""")
                     data=page.evaluate('''()=>{
                       const h=document.querySelector('#wxw-qc-live'),s=h.shadowRoot;
                       const box=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom,right:r.right}};
@@ -89,7 +95,7 @@ def main():
                 # Use the browser/page scroll to reach the full table and its final controls.
                 before=panel.bounding_box()
                 page.evaluate('window.scrollTo(0,document.documentElement.scrollHeight)')
-                page.wait_for_timeout(650)
+                page.wait_for_function('scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1')
                 assert abs(panel.bounding_box()['height']-before['height'])<1
                 assert page.evaluate('scrollY')>0
                 assert page.locator('.listview').evaluate('(e)=>e.scrollTop')==0
@@ -99,7 +105,7 @@ def main():
                 assert 0<=verify['y'] and verify['y']+verify['height']<=720
                 page.screenshot(path=str(OUT/f'history-page-scroll-{count}-notes-{notes}.png'))
                 page.evaluate('window.scrollTo(0,0)')
-                page.wait_for_timeout(650)
+                page.wait_for_function('scrollY === 0')
                 assert abs(panel.bounding_box()['height']-before['height'])<1
         # Idle sizing must settle, not create a MutationObserver/layout loop.
         page.wait_for_timeout(600)
@@ -110,25 +116,26 @@ def main():
         # Mixed quantities stay per SKU rather than counting the number of cards.
         page.locator('.sign').nth(1).evaluate('(e)=>e.textContent="x2"')
         page.locator('.right-title>div').last.evaluate('(e)=>e.textContent="合计数量 4"')
-        page.wait_for_timeout(700)
+        panel.locator('.item .quantity.alert').wait_for()
         assert panel.locator('.order-total').inner_text().replace('\n','')=='本单合计× 4'
         assert panel.locator('.item .quantity.alert').count()==1
         # Native remark banners consume space too; accommodate them without hiding notes.
         page.set_viewport_size({'width':1920,'height':920})
         page.evaluate('''()=>{const result=document.querySelector('.center-body');for(let i=0;i<2;i++){const e=document.createElement('div');e.className='tips';e.textContent=i?'合并包裹，请逐项核对':'核对鞋码，加一副鞋带';e.style.cssText='padding:10px;margin-bottom:6px;background:#fcc';result.before(e)}}''')
-        page.wait_for_timeout(700)
+        page.wait_for_function("""() => document.querySelector('.listview').getBoundingClientRect().top <= 840
+            && !document.querySelector('#wxw-qc-live').classList.contains('short-view')""")
         assert panel.locator('.remark-box').count()==2
         assert page.locator('.listview').bounding_box()['y']<=840
         # A long note must remain fully readable; allow overflow instead of hiding safety text.
         page.locator('.col_2 .vxe-cell').evaluate_all('(nodes)=>nodes.forEach(e=>e.textContent="请核对备注与鞋码。".repeat(80))')
         page.locator('.tips').first.evaluate('(e)=>e.textContent="请核对备注与鞋码。"')
-        page.wait_for_timeout(700)
+        panel.get_by_text('请核对备注与鞋码。'*80,exact=True).first.wait_for()
         assert panel.locator('.remark-text').first.inner_text()=="请核对备注与鞋码。"*80
         assert panel.locator('.remark-text').first.evaluate('(e)=>e.scrollHeight<=e.clientHeight+1')
         # Input keeps website handlers; the helper never clicks scan or verification.
         page.evaluate('window.scans=0;window.verifications=0;originalInput.addEventListener("keydown",e=>{if(e.key==="Enter")scans++});document.querySelector("#verify").addEventListener("click",()=>verifications++)')
         page.locator('#scanInput').fill('SYNTHETIC-TRACK');page.locator('#scanInput').press('Enter')
-        page.wait_for_timeout(400)
+        panel.locator('.photo').first.wait_for(state='detached')
         assert page.evaluate('scans===1&&verifications===0')
         assert panel.locator('.photo').count()==0
         # Route leave restores the native input width and the complete unbounded table.
@@ -145,7 +152,7 @@ def main():
             page.add_script_tag(content=(ROOT/'extension/content.js').read_text(encoding='utf-8'))
             panel=page.locator('#wxw-qc-live')
             panel.locator('.photo').first.wait_for()
-            page.wait_for_timeout(400)
+            panel.locator('.photo').first.evaluate('(img) => img.decode()')
             actual_height=page.locator('.listview').bounding_box()['height']
             assert abs(actual_height-native_height)<1,(records,native_height,actual_height)
             assert page.locator('.listview tbody tr').count()==records
@@ -154,7 +161,7 @@ def main():
             history=page.locator('.listview').bounding_box()
             assert 0<=history['y']-result['y']-result['height']<40
             page.evaluate('window.scrollTo(0,document.documentElement.scrollHeight)')
-            page.wait_for_timeout(650)
+            page.wait_for_function('scrollY + innerHeight >= document.documentElement.scrollHeight - 1')
             end=page.locator('#verify').bounding_box()
             assert 0<=end['y'] and end['y']+end['height']<=920
         # Opening a fresh task without a scanned order must already shorten the input.

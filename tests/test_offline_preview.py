@@ -76,12 +76,18 @@ def check_preview(preview, screenshots=None):
         expected = {'single': [1], 'double': [2], 'two': [1, 1], 'mixed': [1, 2],
                     'three': [1, 1, 1], 'notes': [1, 1], 'no-notes': [1, 1], 'duplicate': [1]}
         results = []
+        def render(selector, value):
+            # Every selection replaces the iframe's srcdoc. Wait for its own load
+            # before querying it, even when two scenes have the same item count.
+            frame = page.locator('#preview').element_handle().content_frame()
+            with frame.expect_navigation(wait_until='load'):
+                page.locator(selector).select_option(value)
+            return frame
+
         for scene in ['saved', *expected, 'failure', 'waiting']:
-            page.locator('#scene').select_option(scene)
-            page.wait_for_timeout(1600)
-            frame = page.frames[-1]
+            frame = render('#scene', scene)
             host = frame.locator('#wxw-qc-live')
-            assert host.count() == 1, scene
+            expect(host).to_have_count(1)
             assert host.get_attribute('data-version') == json.loads((ROOT / 'extension/manifest.json').read_text(encoding='utf-8'))['version']
             if scene in ('failure', 'waiting'):
                 wanted = {'failure': '本次扫码失败，请核对原页面',
@@ -102,7 +108,8 @@ def check_preview(preview, screenshots=None):
                         return name && card.querySelector('.name').textContent === name &&
                             card.querySelector('img.photo').src === original.querySelector('.select-image img').src;
                     }"""), scene
-                assert host.locator('.item').count() > 0, scene
+                host.locator('.item').first.wait_for()
+                host.locator('.photo').evaluate_all('(images) => Promise.all(images.map(img => img.decode()))')
                 if scene in expected:
                     quantities = expected[scene]
                     assert host.locator('.item').count() == len(quantities), scene
@@ -120,12 +127,11 @@ def check_preview(preview, screenshots=None):
                 page.screenshot(path=str(screenshots / (scene+'.png')))
             results.append(scene)
         # Return to saved data; browser scroll must reveal the entire history.
-        page.locator('#scene').select_option('saved')
-        page.wait_for_timeout(900)
-        frame = page.frames[-1]
+        frame = render('#scene', 'saved')
+        frame.locator('#wxw-qc-live .item').first.wait_for()
         for width, height in ((1920,1000), (1536,864), (1280,800)):
             page.set_viewport_size({'width': width, 'height': height})
-            page.wait_for_timeout(550)
+            frame.wait_for_function('width => innerWidth === width', arg=width)
             assert frame.evaluate('document.documentElement.scrollWidth<=innerWidth+1'), (width, height)
             last = frame.locator('.listview table.vxe-table--body tbody tr').last
             last.scroll_into_view_if_needed()
@@ -137,9 +143,7 @@ def check_preview(preview, screenshots=None):
         if verify.count():
             verify.first.click()
             expect(page.locator('#status')).to_have_text('这是离线预览，此按钮不会执行真实业务操作')
-        page.locator('#mode').select_option('native')
-        page.wait_for_timeout(700)
-        frame = page.frames[-1]
+        frame = render('#mode', 'native')
         assert frame.locator('#wxw-qc-live').count() == 0
         assert frame.locator('.right-center').count() > 0
         assert not errors, errors
