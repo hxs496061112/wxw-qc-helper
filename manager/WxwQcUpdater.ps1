@@ -207,23 +207,38 @@ function Apply-Bundle([byte[]]$Archive,[byte[]]$Json,[byte[]]$Signature,$Info) {
     } finally {Remove-Managed $stage}
 }
 function Remove-LegacyShortcuts([string]$DesktopDirectory=[Environment]::GetFolderPath('Desktop')) {
-    $shell=New-Object -ComObject WScript.Shell
+    # WScript.Shell interprets .lnk paths using the system ANSI code page.
+    # Read the existing Unicode shell item without creating a new shortcut.
+    $shell=New-Object -ComObject Shell.Application
+    $folder=$null
     try {
+        $folder=$shell.NameSpace($DesktopDirectory)
+        if(-not $folder){return}
         foreach($item in @(@('旺销王助手在线更新','Update'),@('旺销王助手回退上一版','Rollback'))) {
             $path=Join-Path $DesktopDirectory ($item[0]+'.lnk')
             if(-not (Test-Path -LiteralPath $path -PathType Leaf)){continue}
-            $shortcut=$shell.CreateShortcut($path)
+            $entry=$folder.ParseName($item[0]+'.lnk')
+            if(-not $entry){continue}
+            $shortcut=$null
             try {
+                if(-not $entry.IsLink){continue}
+                $shortcut=$entry.GetLink
                 $target=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
                 $expected=@('Launch.ps1','manager\WxwQcUpdater.ps1') | ForEach-Object {
                     '-NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $script:Root $_)+'" -Mode '+$item[1]
                 }
-                if($shortcut.TargetPath -ieq $target -and $shortcut.WorkingDirectory -ieq $script:Root -and $expected -icontains $shortcut.Arguments) {
+                if($shortcut.Path -ieq $target -and $shortcut.WorkingDirectory -ieq $script:Root -and $expected -icontains $shortcut.Arguments) {
                     Remove-Item -LiteralPath $path -Force
                 }
-            } finally {[Runtime.InteropServices.Marshal]::ReleaseComObject($shortcut)|Out-Null}
+            } finally {
+                if($shortcut){[Runtime.InteropServices.Marshal]::ReleaseComObject($shortcut)|Out-Null}
+                [Runtime.InteropServices.Marshal]::ReleaseComObject($entry)|Out-Null
+            }
         }
-    } finally {[Runtime.InteropServices.Marshal]::ReleaseComObject($shell)|Out-Null}
+    } finally {
+        if($folder){[Runtime.InteropServices.Marshal]::ReleaseComObject($folder)|Out-Null}
+        [Runtime.InteropServices.Marshal]::ReleaseComObject($shell)|Out-Null
+    }
 }
 function Finish-Integration {
     if($Mode -eq 'Install' -and ($InstallIntegration -or -not $NoUI)){Register-NativeHost}
