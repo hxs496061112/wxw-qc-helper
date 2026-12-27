@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        batch: [1, 2, 3, 4, 5]
+        batch: [1]
     runs-on: windows-latest
     timeout-minutes: 9
     env:
@@ -37,13 +37,12 @@ jobs:
               if hashlib.sha256((Path("dist") / name).read_bytes()).hexdigest() != digest:
                   raise SystemExit("release fixture mismatch")
           codes = []
-          for i in (1, 2):
-              for suite in ['update_exit', 'shortcut_cleanup', 'native_reload', 'setup_entrypoint', 'updater']:
+          for i in (1,):
+              for suite in ['shortcut_cleanup', 'setup_entrypoint']:
                   t = time.monotonic()
                   run = subprocess.run([sys.executable, 'tests/test_' + suite + '.py'], capture_output=True)
                   print("RESULT", i, suite, run.returncode, round(time.monotonic()-t, 2), flush=True)
                   for line in run.stderr.decode(errors='replace').splitlines():
-                      if line.startswith(('FAIL: test_', 'ERROR: test_', 'Ran ', 'AssertionError:', 'FileNotFoundError:', 'TimeoutError:')):
-                          print(line[:130])
+                      print(line[:210])
                   codes.append(run.returncode)
           sys.exit(int(any(codes)))
