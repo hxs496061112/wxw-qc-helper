@@ -1,0 +1,33 @@
+name: Offline browser comparison
+on:
+  push:
+    branches: ["codex/20261227-test-cleanup"]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install playwright==1.62.0 && python -m playwright install --with-deps chromium
+      - name: Run synthetic browser tests
+        run: |
+          python - <<'PY'
+          import concurrent.futures, subprocess, sys, time
+          scripts = ['compact_layout','duplicate_notice','extension_reload','live_remarks',
+                     'offline_preview','sku_photo_recovery','viewport_layout']
+          def run(name):
+              start = time.perf_counter()
+              result = subprocess.run([sys.executable, 'tests/test_' + name + '.py'])
+              print(name, round(time.perf_counter()-start, 2), result.returncode, flush=True)
+              return result.returncode
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              codes = list(pool.map(run, scripts))
+          sys.exit(int(any(codes)))
+          PY
