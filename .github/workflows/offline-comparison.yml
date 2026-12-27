@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        batch: [1]
+        batch: [1, 2, 3, 4, 5]
     runs-on: windows-latest
     timeout-minutes: 9
     env:
@@ -36,13 +36,17 @@ jobs:
           for name, digest in {"latest.json":"462812505b921ef9430b5e9e7d0f4bdb78e03ab31778f744fb6413dbd582b9d4","latest.sig":"7af313ad3dbb13045004edfd56e071133251540d003b447fb5c2cc4b5ed1ee0a","wxw-qc-installer.zip":"2a06e18f3ea5dfb69c78340034160cfaaca2de585b15488d01da4b6fdb19067e","wxw-qc-update.zip":"9fc037b615b05f07b0eafea09df6b0a800838e652a2f567202b3dc48d4ffb282"}.items():
               if hashlib.sha256((Path("dist") / name).read_bytes()).hexdigest() != digest:
                   raise SystemExit("release fixture mismatch")
+          from concurrent.futures import ThreadPoolExecutor
+          def verify(suite):
+              t = time.monotonic()
+              run = subprocess.run([sys.executable, 'tests/test_' + suite + '.py'], capture_output=True)
+              print("RESULT", i, suite, run.returncode, round(time.monotonic()-t, 2), flush=True)
+              for line in run.stderr.decode(errors='replace').splitlines():
+                  if line.startswith(('FAIL: test_', 'ERROR: test_', 'Ran ', 'AssertionError:', 'FileNotFoundError:', 'TimeoutError:')):
+                      print(line[:130])
+              return run.returncode
           codes = []
-          for i in (1,):
-              for suite in ['shortcut_cleanup', 'setup_entrypoint']:
-                  t = time.monotonic()
-                  run = subprocess.run([sys.executable, 'tests/test_' + suite + '.py'], capture_output=True)
-                  print("RESULT", i, suite, run.returncode, round(time.monotonic()-t, 2), flush=True)
-                  for line in run.stderr.decode(errors='replace').splitlines():
-                      print(line[:210])
-                  codes.append(run.returncode)
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              for i in (1, 2):
+                  codes.extend(pool.map(verify, ['updater','native_reload','update_exit','setup_entrypoint','shortcut_cleanup']))
           sys.exit(int(any(codes)))
