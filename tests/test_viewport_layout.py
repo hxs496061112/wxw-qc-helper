@@ -61,12 +61,18 @@ def main():
                 page.evaluate('window.originalInput=document.querySelector("#scanInput");window.originalPhoto=document.querySelector("#wxw-qc-live").shadowRoot.querySelector(".photo")')
                 for width,height in ((2187,1030),(1920,920),(1536,730),(1366,640),(1280,720)):
                     page.set_viewport_size({'width':width,'height':height})
-                    # Wait for the resize handler to fit this viewport, not the prior one.
+                    # A shorter layout also fits a taller viewport before the 150 ms
+                    # resize handler runs. Require stable geometry across that interval.
                     page.wait_for_function("""() => {
                         const host = document.querySelector('#wxw-qc-live');
-                        return host.classList.contains('short-view') === (innerHeight < 800)
-                            && host.getBoundingClientRect().bottom <= innerHeight - 95
-                            && document.querySelector('.listview').getBoundingClientRect().top <= innerHeight - 80;
+                        const history = document.querySelector('.listview');
+                        const key = [innerWidth, innerHeight, host.getBoundingClientRect().bottom,
+                            history.getBoundingClientRect().top, document.documentElement.scrollHeight].join('/');
+                        if (window.lastLayout?.key !== key) {
+                            window.lastLayout = {key, since: performance.now()};
+                            return false;
+                        }
+                        return performance.now() - window.lastLayout.since >= 200;
                     }""")
                     data=page.evaluate('''()=>{
                       const h=document.querySelector('#wxw-qc-live'),s=h.shadowRoot;
