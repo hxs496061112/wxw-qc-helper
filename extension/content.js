@@ -362,7 +362,9 @@ function scanCodes(data,acceptedCode){
   return data.remarks.tracking?[...ids,data.remarks.tracking]:ids;
  }
  const known=acceptedCode?[acceptedCode]:renderedKey===productKey(data)?shownCodes:[];
- return ids.concat(known.filter(code=>!ids.includes(code)&&data.codes.some(c=>c===code||c.endsWith(' '+code))));
+ // A merged shipment can repeat every order ID in the previous scan.
+ const orderIds=known.length>1?new Set(ids):null;
+ return ids.concat(known.filter(code=>!(orderIds?orderIds.has(code):ids.includes(code))&&data.codes.some(c=>c===code||c.endsWith(' '+code))));
 }
 function resumeCard(){
  const paused=shadow.querySelector('.panel.paused');
