@@ -37,7 +37,8 @@ def launch(cmd,env):
 def main():
     key=PRODUCTION_KEY+'.setup-test-'+uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix='wxw-setup-test-') as folder:
-        work=Path(folder)
+        # PowerShell normalizes 8.3 aliases in LOCALAPPDATA before registering the host.
+        work=Path(folder).resolve()
         with zipfile.ZipFile(ROOT/'dist/wxw-qc-installer.zip') as z:z.extractall(work/'中文 安装目录')
         package=next((work/'中文 安装目录').iterdir())
         for name in ('Setup.ps1','WxwQcUpdater.ps1'):

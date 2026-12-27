@@ -7,7 +7,7 @@ import tempfile
 ROOT=Path(__file__).resolve().parents[1]
 PS=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
 with tempfile.TemporaryDirectory(prefix='wxw-shortcuts-') as folder:
-    temp=Path(folder)
+    temp=Path(folder).resolve()
     script=temp/'test.ps1'
     script.write_text(r'''
 param($Runner,$Desktop)
@@ -16,12 +16,18 @@ param($Runner,$Desktop)
 $shell=New-Object -ComObject WScript.Shell
 $ours=Join-Path $Desktop '旺销王助手在线更新.lnk'
 $other=Join-Path $Desktop '旺销王助手回退上一版.lnk'
-$a=$shell.CreateShortcut($ours)
+# WScript.Shell.Save converts names to the active ANSI code page.
+# Create the real links first, then give them their original Unicode names.
+$first=Join-Path $Desktop 'first.lnk'
+$second=Join-Path $Desktop 'second.lnk'
+$a=$shell.CreateShortcut($first)
 $a.TargetPath=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $a.Arguments='-NoProfile -ExecutionPolicy Bypass -File "'+(Join-Path $script:Root 'Launch.ps1')+'" -Mode Update'
 $a.WorkingDirectory=$script:Root;$a.Save()
-$b=$shell.CreateShortcut($other)
+[IO.File]::Move($first,$ours)
+$b=$shell.CreateShortcut($second)
 $b.TargetPath=Join-Path $env:SystemRoot 'System32\notepad.exe';$b.Save()
+[IO.File]::Move($second,$other)
 [IO.File]::WriteAllText((Join-Path $Desktop 'other.txt'),'keep')
 Remove-LegacyShortcuts $Desktop
 if(Test-Path -LiteralPath $ours){throw 'Owned shortcut not cleaned'}
