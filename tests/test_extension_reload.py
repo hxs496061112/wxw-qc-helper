@@ -35,8 +35,17 @@ def main():
                 print('Loaded installed popup.',flush=True)
                 assert manifest['version'] in page.locator('#version').inner_text()
                 page.locator('#status').filter(has_text='未能连接').wait_for()
-                page.evaluate("window.samePage = true")
+                page.evaluate("""() => {
+                    window.samePage = true;
+                    window.updates = [];
+                    chrome.storage.onChanged.addListener((changes, area) => {
+                        if (area === 'local' && changes.updateStatus) {
+                            window.updates.push(changes.updateStatus.newValue.status);
+                        }
+                    });
+                }""")
                 page.locator('#apply').click()
+                page.wait_for_function("updates[0] === 'checking' && updates.at(-1) === 'error'")
                 page.locator("#apply:enabled").wait_for()
                 assert page.evaluate("window.samePage") and '未能连接' in page.locator('#status').inner_text()
                 print('PASS: manual check keeps the popup open and reports native host connection failure.')

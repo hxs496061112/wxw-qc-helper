@@ -1,5 +1,4 @@
 from pathlib import Path
-import base64
 import hashlib
 import json
 import os
@@ -145,7 +144,13 @@ function Move-Item {
  if($script:FailOnce -and $LiteralPath -like '*\.stage-*\manager'){$script:FailOnce=$false;FAILURE}
  Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
 }
-try {Apply-Bundle $a $j $s $info;throw 'expected failure did not occur'}catch{Write-Output $_.Exception.Message}
+try {Apply-Bundle $a $j $s $info}
+catch {
+ if($script:FailOnce -or $_.Exception.Message -ne 'synthetic move failure'){throw}
+ Write-Output 'injected-manager-move-failure'
+ exit 0
+}
+throw 'expected failure did not occur'
 '''.replace('FAILURE',failure)
         script.write_text(code,encoding='utf-8-sig')
         return script
@@ -154,6 +159,7 @@ try {Apply-Bundle $a $j $s $info;throw 'expected failure did not occur'}catch{Wr
         self.run_updater(payload=self.v50)
         r=subprocess.run([str(PS),'-NoProfile','-ExecutionPolicy','Bypass','-File',str(self.failure_script()),str(self.manager/'WxwQcUpdater.ps1'),str(self.v51)],env=self.env,capture_output=True,timeout=60)
         self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'))
+        self.assertIn(b'injected-manager-move-failure',r.stdout)
         self.assertEqual(self.installed_version(),'0.5.0')
         self.assertFalse((self.installed/'pending-update.json').exists())
 

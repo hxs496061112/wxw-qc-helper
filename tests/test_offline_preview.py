@@ -111,7 +111,10 @@ def check_preview(preview, screenshots=None):
                     assert host.locator('.item .quantity.alert').count() == sum(n >= 2 for n in quantities), scene
                     assert host.locator('.size').all_text_contents() == [str(n)+'码' for n in [43,39,41][:len(quantities)]], scene
                     assert host.locator('.remark-box').count() == (2 if scene == 'notes' else 0), scene
-                assert host.locator('.photo').evaluate_all('(es)=>es.every(e=>e.complete&&e.naturalWidth>0)'), scene
+                assert host.locator('.item').evaluate_all('''items => items.length > 0 && items.every(item => {
+                    const photos = item.querySelectorAll('img.photo');
+                    return photos.length === 1 && photos[0].complete && photos[0].naturalWidth > 0;
+                })'''), scene
                 assert host.locator('.size').first.evaluate('(e)=>getComputedStyle(e).color') == 'rgb(0, 0, 0)'
             assert frame.evaluate('!window.leaked')
             assert frame.locator('script[src],form,a[href^="http"]').count() == 0

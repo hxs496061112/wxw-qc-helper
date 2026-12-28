@@ -112,12 +112,10 @@ function runScene(config){
   setTimeout(()=>{
    if(kind==='waiting'){notify('等待结果演练 · 未连接任何业务接口');return}
    const [all,ok,fail]=counters();
-   if(kind==='duplicate'||kind==='failure'){
-    const toast=document.createElement('div');toast.className='el-message el-message--error';toast.dataset.previewToast='true';
-    toast.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:999999;padding:14px 22px;background:#fff0ef;color:#bd2020;border:1px solid #e0b8b5;border-radius:6px';
-    toast.textContent=kind==='duplicate'?'已存在被扫描过的订单'+clean(order):'离线演练：本次扫码失败';document.body.append(toast);
-    setCounter(all+1,ok,fail+1);
-   }else setCounter(all+1,ok+1,fail);
+   const toast=document.createElement('div');toast.className='el-message el-message--error';toast.dataset.previewToast='true';
+   toast.style.cssText='position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:999999;padding:14px 22px;background:#fff0ef;color:#bd2020;border:1px solid #e0b8b5;border-radius:6px';
+   toast.textContent=kind==='duplicate'?'已存在被扫描过的订单'+clean(order):'离线演练：本次扫码失败';document.body.append(toast);
+   setCounter(all+1,ok,fail+1);
    input.value='';notify('离线演练完成 · 没有提交真实扫码');
   },180);
  }

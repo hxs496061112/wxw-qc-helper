@@ -8,7 +8,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
-import time
 import uuid
 import winreg
 import zipfile

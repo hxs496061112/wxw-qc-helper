@@ -16,6 +16,7 @@ import re
 import secrets
 from urllib.parse import unquote, urlsplit
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 VOID = set('area base br col embed hr img input link meta param source track wbr'.split())
@@ -226,19 +227,36 @@ def build(snapshot, output, source=None):
         '请保留整个文件夹。page-snapshot.json 是可复用的私有场景数据；如有原始网页存档.zip，它是保存网页的备份。\n'
         '文件含现场商品和订单信息，仅存放本机，不要上传到公开仓库。以后修改请告诉 Codex 使用这个文件夹重建预览。\n'
         f'本次插件版本：{manifest["version"]}\n', encoding='utf-8-sig')
+    warning = ''
+    archive = output / '原始网页存档.zip'
     if source:
         assets = source.with_name(source.stem + '_files')
-        archive = output / '原始网页存档.zip'
+        files = {source.name: source}
+        if assets.is_dir():
+            files.update((path.relative_to(source.parent).as_posix(), path)
+                         for path in sorted(assets.rglob('*')) if path.is_file() and not path.is_symlink())
         if not archive.exists():
-            with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
-                z.write(source, source.name)
-                if assets.is_dir():
-                    for path in sorted(assets.rglob('*')):
-                        if path.is_file() and not path.is_symlink():
-                            z.write(path, str(path.relative_to(source.parent)))
+            with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED) as z:
+                for name, path in files.items():
+                    z.write(path, name)
+        else:
+            try:
+                with zipfile.ZipFile(archive) as z:
+                    if set(z.namelist()) != set(files) or any(
+                            hashlib.sha256(z.read(name)).digest() != hashlib.sha256(path.read_bytes()).digest()
+                            for name, path in files.items()):
+                        warning = '已保留初次存档，本次网页或素材与存档不同。'
+            except (OSError, EOFError, zipfile.BadZipFile, zlib.error, RuntimeError):
+                warning = '已保留初次存档，无法核实其与本次来源是否一致。'
+    elif archive.exists():
+        warning = '本次由快照重建，已保留初次存档，未核实两者来源。'
     result = {'version': manifest['version'], 'preview': str(output / '打开预览.html'),
               'image_assets': len(snapshot['assets']), 'preview_bytes': (output / '打开预览.html').stat().st_size,
               'extension_sha256': hashlib.sha256((ROOT / 'extension/content.js').read_bytes()).hexdigest()}
+    if warning:
+        result['archive_warning'] = warning
+        with (output / '使用说明.txt').open('a', encoding='utf-8') as notes:
+            notes.write(warning + '\n')
     (output / 'build-info.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
     return result
 
